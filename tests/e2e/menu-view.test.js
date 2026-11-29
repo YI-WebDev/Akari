@@ -30,10 +30,16 @@ function render(page, opts = {}) {
   return page.evaluate((o) => {
     if (window.__view) window.__view.destroy();
     window.__picked = [];
+    window.__alts = [];
+    window.__links = [];
     window.__closed = 0;
     window.__queries = [];
     const { host, root } = globalThis.__akariShadowUi.makeHost();
-    const rows = (o.rows || []).map((r, i) => ({ ...r, choose: () => window.__picked.push(i) }));
+    const rows = (o.rows || []).map(({ alt, ...r }, i) => ({
+      ...r,
+      choose: () => window.__picked.push(i),
+      ...(alt ? { alt: () => window.__alts.push(i) } : {}),
+    }));
     const view = globalThis.__akariMenuView.render({
       root,
       rows,
@@ -46,6 +52,9 @@ function render(page, opts = {}) {
       header: o.header ?? null,
       search: o.search ? { placeholder: o.search.placeholder, value: o.search.value, onInput: (q) => window.__queries.push(q) } : null,
       ...(o.bracket ? { t: (s) => `[${s}]` } : {}),
+      ...(o.link ? { link: { ...o.link, onChange: (on) => window.__links.push(on) } } : {}),
+      ...(o.enterLabel ? { enterLabel: o.enterLabel } : {}),
+      ...(o.altLabel ? { altLabel: o.altLabel } : {}),
     });
     if (!window.__keys) {
       window.__keys = true;
@@ -280,6 +289,144 @@ test('the search box reports input, and setRows keeps it and the footer', async 
   assert.deepEqual(await page.evaluate(() => window.__picked), ['x'], 'setRows keeps the visible wait');
   await page.evaluate(() => window.__view.setRows([]));
   assert.deepEqual((await shape(page)).foot.map(([c]) => c), ['mark', 'grow', 'x x-sm']);
+  await page.close();
+});
+
+const centerOf = (page, selector) => page.evaluate((s) => {
+  const r = window.__root.querySelector(s).getBoundingClientRect();
+  return [r.left + r.width / 2, r.top + r.height / 2];
+}, selector);
+const focused = (page) => page.evaluate(() => window.__root.activeElement?.className ?? null);
+const linked = (page) => page.evaluate(() => [window.__view.link.checked, window.__links]);
+const done = (page) => page.evaluate(() => [window.__picked, window.__alts]);
+
+test('the link checkbox comes after the search box in Tab order, and Space toggles it', async () => {
+  const { page, errors } = await openPage();
+  await render(page, { rows: ROWS, search: { placeholder: 'Search' }, link: { label: 'Link this app' } });
+  assert.deepEqual((await shape(page)).children, ['find', 'row', 'row', 'link', 'foot']);
+  assert.deepEqual(await page.evaluate(() => {
+    const link = window.__root.querySelector('.menu > .link');
+    const box = link.querySelector('input');
+    const size = getComputedStyle(box);
+    return {
+      tag: link.tagName, children: [...link.children].map((n) => n.className), text: link.textContent,
+      type: box.type, same: box === window.__view.link, labelled: box.labels[0] === link, width: size.width, height: size.height,
+    };
+  }), {
+    tag: 'LABEL', children: ['box', 'link-t'], text: 'Link this app',
+    type: 'checkbox', same: true, labelled: true, width: '14px', height: '14px',
+  });
+
+  await page.evaluate(() => window.__view.input.focus());
+  await page.keyboard.press('Tab');
+  assert.equal(await focused(page), 'box');
+  await page.keyboard.press('Space');
+  assert.deepEqual(await linked(page), [false, []], 'Space waits for the menu to be visible, like Enter');
+  await sleep(VISIBLE_WAIT_MS);
+  await page.keyboard.press('Space');
+  assert.deepEqual(await linked(page), [true, [true]]);
+  await page.keyboard.press('Space');
+  assert.deepEqual(await linked(page), [false, [true, false]]);
+  await page.keyboard.press('Tab');
+  assert.equal(await focused(page), 'x x-sm');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await focused(page), 'box');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await focused(page), 'find');
+  assert.deepEqual(await done(page), [[], []]);
+  assert.equal(await page.evaluate(() => window.__closed), 0);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('clicking the link checkbox keeps the focus in the search box and chooses no row', async () => {
+  const { page } = await openPage();
+  await render(page, { rows: ROWS, search: { placeholder: 'Search' }, link: { label: 'Link this app', checked: true } });
+  await page.evaluate(() => window.__view.input.focus());
+  await page.keyboard.type('g');
+  await page.mouse.click(...(await centerOf(page, '.box')));
+  await page.mouse.click(...(await centerOf(page, '.link-t')));
+  assert.deepEqual(await linked(page), [true, []], 'too early: neither the box nor its text changes it');
+  assert.equal(await focused(page), 'find');
+
+  await sleep(VISIBLE_WAIT_MS);
+  await page.mouse.click(...(await centerOf(page, '.box')));
+  assert.deepEqual(await linked(page), [false, [false]]);
+  await page.mouse.click(...(await centerOf(page, '.link-t')));
+  assert.deepEqual(await linked(page), [true, [false, true]], 'the label toggles it too');
+  assert.equal(await focused(page), 'find');
+  await page.keyboard.type('i');
+  assert.equal(await page.evaluate(() => window.__view.input.value), 'gi');
+
+  await page.keyboard.press('ArrowDown');
+  await page.mouse.click(...(await centerOf(page, '.box')));
+  assert.deepEqual(await linked(page), [false, [false, true, false]]);
+  assert.deepEqual(await done(page), [[], []]);
+  assert.deepEqual((await shape(page)).hi, [true, false]);
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await done(page), [[0], []]);
+
+  await page.evaluate(() => window.__root.querySelector('.box').click());
+  assert.deepEqual(await linked(page), [false, [false, true, false]], 'a scripted click is cancelled');
+  await page.close();
+});
+
+test('enterLabel and altLabel change the footer; Shift+Enter calls alt after the same wait as Enter', async () => {
+  const { page } = await openPage();
+  const rows = [{ ...ROWS[0], alt: true }, ROWS[1]];
+  await render(page, { rows, enterLabel: 'Copy', altLabel: 'Copy password' });
+  assert.deepEqual((await shape(page)).foot, [
+    ['mark', '灯'], ['grow', ''], ['', '↑↓選択'], ['', '⏎Copy'], ['', '⇧⏎Copy password'], ['x x-sm', '×'],
+  ]);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Shift+Enter');
+  assert.deepEqual(await done(page), [[], []], 'too early');
+
+  await sleep(VISIBLE_WAIT_MS);
+  await page.keyboard.press('Shift+Enter');
+  assert.deepEqual(await done(page), [[], [0]]);
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await done(page), [[0], [0]]);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Shift+Enter');
+  assert.deepEqual(await done(page), [[0], [0]], 'a row without alt: Shift+Enter does nothing, not the main action');
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await done(page), [[0, 1], [0]]);
+
+  await page.evaluate(() => window.__view.setRows([{ glyph: 'X', hue: 1, title: 'Only', sub: '', choose: () => window.__picked.push('x') }]));
+  assert.deepEqual((await shape(page)).foot.map(([, text]) => text), ['灯', '', '↑↓選択', '⏎Copy', '×']);
+  await page.close();
+});
+
+test('setBusy shows only the text, and nothing can be chosen until setRows', async () => {
+  const { page } = await openPage();
+  await render(page, { rows: ROWS, link: { label: 'Link this app' } });
+  await sleep(VISIBLE_WAIT_MS);
+  await page.keyboard.press('ArrowDown');
+  const at = await rowCenter(page, 0);
+  await page.evaluate(() => window.__view.setBusy('Copying…'));
+  const busy = await shape(page);
+  assert.deepEqual(busy.children, ['note', 'link', 'foot']);
+  assert.deepEqual(busy.foot.map(([c]) => c), ['mark', 'grow', 'x x-sm']);
+  assert.equal(await page.evaluate(() => window.__root.querySelector('.note').textContent), 'Copying…');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Shift+Enter');
+  await page.mouse.click(...at);
+  assert.deepEqual(await done(page), [[], []]);
+  // The checkbox is disabled while busy; neither it nor its text changes it.
+  assert.equal(await page.evaluate(() => window.__view.link.disabled), true);
+  await page.mouse.click(...(await centerOf(page, '.box')));
+  await page.mouse.click(...(await centerOf(page, '.link-t')));
+  assert.deepEqual(await linked(page), [false, []]);
+
+  await page.evaluate(() => window.__view.setRows([{ glyph: 'X', hue: 1, title: 'Only', sub: '', choose: () => window.__picked.push('x') }]));
+  assert.deepEqual((await shape(page)).children, ['row', 'link', 'foot']);
+  assert.equal(await page.evaluate(() => window.__view.link.disabled), false);
+  await page.mouse.click(...(await centerOf(page, '.link-t')));
+  assert.deepEqual(await linked(page), [true, [true]], 'usable again after setRows');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await done(page), [['x'], []]);
   await page.close();
 });
 

@@ -79,6 +79,18 @@
   background: var(--ak-bg); color: var(--ak-text); font-size: 12px; outline: none; }
 .find::placeholder { color: var(--ak-text-faint); }
 .find:focus { border-color: var(--ak-accent-line); box-shadow: 0 0 0 3px rgb(var(--ak-accent-rgb) / .2); }
+.link { display: flex; align-items: flex-start; gap: 8px; margin-top: 4px; padding: 6px 10px 2px; border-top: 1px solid rgb(var(--ak-ink-rgb) / .08);
+  color: var(--ak-text-muted); font-size: 11px; line-height: 16px; cursor: pointer; }
+.link:hover, .link:has(:checked) { color: var(--ak-text); }
+.link-t { min-width: 0; overflow-wrap: anywhere; }
+.box { appearance: none; flex: none; width: 14px; height: 14px; margin: 1px 0 0; display: grid; place-items: center; border: 1px solid rgb(var(--ak-ink-rgb) / .3);
+  border-radius: 3px; background: transparent; cursor: pointer; transition: background .15s, border-color .15s, box-shadow .2s; }
+.box::before { content: ''; width: 5px; height: 9px; margin-top: -2px; border: solid transparent; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.box:checked { background: var(--ak-accent); border-color: var(--ak-accent); }
+.box:checked::before { border-color: var(--ak-on-accent); }
+.box:focus-visible { outline: none; box-shadow: 0 0 0 3px rgb(var(--ak-accent-rgb) / .35); }
+.link:has(.box:disabled) { opacity: .55; cursor: default; }
+.box:disabled { cursor: default; }
 .bar { position: fixed; top: 16px; right: 16px; width: 340px; max-width: calc(100vw - 32px); background: var(--ak-bg); color: var(--ak-text);
   border: 1px solid var(--ak-menu-ring); border-radius: 8px; overflow: hidden; font-size: 12px; line-height: 1.45;
   box-shadow: var(--ak-shadow-menu); animation: in .22s cubic-bezier(.2, .9, .2, 1) both; }

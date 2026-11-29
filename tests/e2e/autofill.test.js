@@ -166,6 +166,31 @@ test('inline menu: invisible or covered menu never fills (clickjacking)', async 
   await page.close();
 });
 
+test('inline menu: ↑ ↓ and Enter choose a row, Esc closes the menu', async () => {
+  const page = await ext.context.newPage();
+  const formState = () => page.locator('#status').getAttribute('data-state');
+  await openMenuByClickingOrb(page);
+  await page.waitForTimeout(1200);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(500);
+  assert.equal(await filled(page), 'Brand-New-Pass-77', 'the first row, reached with ↓ ↓ ↑');
+  assert.equal(await page.inputValue('#username'), 'haruka@example.jp');
+  assert.equal(await formState(), 'idle', 'Enter went to the menu, not to the form');
+
+  await openMenuByClickingOrb(page);
+  await page.waitForTimeout(1200);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#status[data-state="submitted"]');
+  assert.equal(await filled(page), '', 'after Esc the menu is closed, so Enter goes to the form');
+  await page.close();
+});
+
 const rectOf = (page, selector) => page.locator(selector).evaluate((e) => {
   const b = e.getBoundingClientRect();
   return { x: b.x, right: b.right, y: b.y, h: b.height, bottom: b.bottom };
