@@ -12,12 +12,13 @@
 
   function render(opts) {
     const { el, themed, visibilityGuard } = globalThis.__akariShadowUi;
-    const { root, note = null, onClose, getHost, header = null, search = null } = opts;
+    const { root, note = null, onClose, getHost, header = null, search = null, link = null, enterLabel = null, altLabel = null } = opts;
     const t = opts.t || ((text) => (globalThis.__akariI18n ? globalThis.__akariI18n.t(text) : text));
     let rows = [];
     let hi = -1;
     let guard = null;
     let input = null;
+    let box = null;
 
     const menu = themed(el('div', 'menu'));
     menu.setAttribute('role', 'listbox');
@@ -42,6 +43,33 @@
       menu.appendChild(input);
     }
     const foot = el('div', 'foot');
+    let tail = foot;
+    if (link) {
+      tail = el('label', 'link');
+      box = el('input', 'box');
+      box.type = 'checkbox';
+      box.checked = !!link.checked;
+      const changed = () => {
+        if (typeof link.onChange === 'function') link.onChange(box.checked);
+      };
+      tail.addEventListener('click', (e) => {
+        // Like a row: only a real click, once the menu has been visible long
+        // enough, and never while it is disabled (busy). preventDefault on
+        // the checkbox's own click puts its state back, with no change event.
+        if (!e.isTrusted || box.disabled || !guard || !guard.ok(e)) {
+          e.preventDefault();
+          return;
+        }
+        if (e.target === box) return;
+        // A click on the text: toggle by hand. The label's own activation would move the focus to the checkbox.
+        e.preventDefault();
+        box.checked = !box.checked;
+        changed();
+      });
+      box.addEventListener('change', changed);
+      tail.append(box, el('span', 'link-t', link.label));
+      menu.appendChild(tail);
+    }
     menu.appendChild(foot);
     let shown = [];
 
@@ -64,12 +92,13 @@
           if (guard && guard.ok(e)) it.choose();
         });
         shown.push(row);
-        rows.push({ row, choose: it.choose });
+        rows.push({ row, choose: it.choose, alt: typeof it.alt === 'function' ? it.alt : null });
       }
-      for (const n of shown) menu.insertBefore(n, foot);
+      for (const n of shown) menu.insertBefore(n, tail);
       foot.replaceChildren();
       foot.append(el('span', 'mark', '灯'), el('span', 'grow'));
-      const keys = rows.length ? [['↑↓', t('選択')], ['⏎', t('入力')]] : [];
+      const keys = rows.length ? [['↑↓', t('選択')], ['⏎', enterLabel || t('入力')]] : [];
+      if (altLabel && rows.some((r) => r.alt)) keys.push(['⇧⏎', altLabel]);
       for (const [key, label] of keys) {
         const hint = el('span');
         hint.append(el('span', 'k', key), label);
@@ -98,6 +127,7 @@
     return Object.freeze({
       menu,
       input,
+      link: box,
       key(e) {
         if (input && e.isComposing) return false;
         if (e.key === 'Escape') {
@@ -109,13 +139,23 @@
           return true;
         }
         if (e.key === 'Enter' && hi >= 0 && guard && guard.ok(e)) {
-          rows[hi].choose();
+          // Shift+Enter is the row's other action. In a menu that offers one
+          // (altLabel), a row without it does nothing rather than the main one.
+          if (e.shiftKey && rows[hi].alt) rows[hi].alt();
+          else if (!(e.shiftKey && altLabel)) rows[hi].choose();
           return true;
         }
         return false;
       },
       setRows(rowsData, noteText = null) {
+        if (box) box.disabled = false;
         fill(rowsData, noteText);
+      },
+      // While the choice is being carried out: no rows, and the checkbox
+      // cannot change. setRows ends it.
+      setBusy(text) {
+        if (box) box.disabled = true;
+        fill([], text);
       },
       reset() {
         if (guard) guard.reset();
