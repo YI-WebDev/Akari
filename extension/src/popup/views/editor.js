@@ -157,6 +157,9 @@ function renderTotp() {
   E.totpView?.stop();
   E.totpView = null;
   const box = E.els.totpBox;
+  // Before clear(): removing the focused key field fires its blur at once,
+  // and the blur handler parses again only while this is still that field.
+  E.els.totpInput = null;
   clear(box);
   setErr('totp', '');
   if (E.totp) {
@@ -173,7 +176,6 @@ function renderTotp() {
       }, icon('x', 11, 3)));
     tv.start(row);
     box.append(row);
-    E.els.totpInput = null;
     return;
   }
   const input = h('input', {
