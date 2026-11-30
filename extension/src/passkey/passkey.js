@@ -83,7 +83,7 @@ function syncButtons() {
   const wait = arming();
   for (const b of document.querySelectorAll('[data-act]')) {
     const isPrimary = b.dataset.act === 'primary';
-    b.disabled = busy || (isPrimary && wait);
+    b.disabled = busy || (isPrimary && (wait || cannotVerify()));
     b.classList.toggle('arming', isPrimary && wait);
   }
 }
@@ -102,12 +102,21 @@ function setBusy(on) {
 
 const uvForm = () => document.querySelector(`[data-screen="${current}"] [data-uv]`);
 const needsUv = () => !!info && !info.locked && info.uv !== 'discouraged' && !info.verified
+  && !(info.kind === 'create' && info.excluded) && !info.passwordless;
+// Without a master password nothing can prove who is there, so a site that requires it cannot be answered.
+const cannotVerify = () => !!info && !info.locked && info.passwordless === true && info.uv === 'required' && !info.verified
   && !(info.kind === 'create' && info.excluded);
 
 function renderUv() {
   const form = uvForm();
   if (!form) return;
-  form.hidden = !needsUv();
+  const blocked = cannotVerify();
+  form.hidden = !needsUv() && !blocked;
+  form.querySelector('.pw').hidden = blocked;
+  form.querySelector('.label').textContent = blocked
+    ? t('このサイトは本人確認を求めています。Akari にマスターパスワードを設定すると使えます')
+    : t('本人確認のため、マスターパスワードを入力してください');
+  syncButtons();
   form.querySelector('.uv-pw').value = '';
   form.querySelector('.hint').textContent = '';
   form.querySelector('.hint').classList.remove('error');
@@ -290,6 +299,7 @@ function fallback() {
 
 async function primary() {
   if (busy || arming()) return;
+  if ((current === 'create' || current === 'get') && cannotVerify()) return;
   switch (current) {
     case 'create': {
       if (info.excluded) { respond({ approve: true }); return; }

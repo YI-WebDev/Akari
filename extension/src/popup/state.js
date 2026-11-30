@@ -27,6 +27,8 @@ export const S = {
   picked: new Set(),
   af: null,
   defaultEmail: '',
+  // The vault has no master password: it never locks.
+  passwordless: false,
 };
 
 const UI_KEY = 'akari.ui';
@@ -142,12 +144,17 @@ export function emit(ev, ...args) {
   }
 }
 
+export function setPasswordless(on) {
+  S.passwordless = on === true;
+}
+
 export const liveToken = () => S.epoch;
 export const live = (token) => S.phase === 'main' && S.epoch === token;
 
 const WRITES = new Set([
   MSG.VAULT_SAVE_ITEM, MSG.VAULT_DELETE_ITEM, MSG.VAULT_DELETE_ITEMS, MSG.VAULT_RESTORE_ITEMS, MSG.VAULT_PURGE_ITEMS,
   MSG.VAULT_DELETE_PASSKEY, MSG.VAULT_ADD_ATTACHMENT, MSG.VAULT_IMPORT, MSG.VAULT_IMPORT_ITEMS, MSG.VAULT_CHANGE_PASSWORD,
+  MSG.VAULT_REMOVE_PASSWORD,
   MSG.VAULT_CREATE_VAULT, MSG.VAULT_UPDATE_VAULT, MSG.VAULT_DELETE_VAULT, MSG.VAULT_SET_DEFAULT_EMAIL,
 ]);
 let writesInFlight = 0;

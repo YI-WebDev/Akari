@@ -113,6 +113,11 @@ export function escapeSettings() {
       $('pwToggle').focus();
       return;
     }
+    if ($('pwRemoveToggle').getAttribute('aria-expanded') === 'true') {
+      showRemoveForm(false);
+      $('pwRemoveToggle').focus();
+      return;
+    }
     if (revertEmail()) return;
     closeSettings();
     return;
@@ -154,6 +159,9 @@ function hintFor(key, v) {
     return t('settings.themeDark', null, 'Akari の暗い画面です');
   }
   if (key === 'autoLockMinutes') {
+    if (S.passwordless) {
+      return t('settings.hintNoPassword', null, 'マスターパスワードがないので、ロックしません。下の「マスターパスワード」で設定できます');
+    }
     if (v === NEVER_LOCK) return t('settings.hintNever', null, '自動ではロックしません。鍵のボタンでロックします');
     if (v > 0) return t('settings.hintIdle', { n: v }, '{n} 分操作しないと自動でロックします');
     return desktop ? t('settings.hintAppExit', null, 'アプリを終了するとロックします') : t('settings.hintBrowser', null, 'ブラウザを閉じるとロックします');
@@ -168,7 +176,11 @@ function syncChips() {
     const key = group.dataset.setting;
     const value = valueOf(key, S.settings[key] ?? DEFAULT_SETTINGS[key]);
     const chips = [...group.querySelectorAll('button')];
-    chips.forEach((b) => b.setAttribute('aria-checked', String(valueOf(key, b.dataset.value) === value)));
+    chips.forEach((b) => {
+      b.setAttribute('aria-checked', String(valueOf(key, b.dataset.value) === value));
+      // Without a master password there is nothing to unlock with, so the vault cannot lock.
+      b.disabled = key === 'autoLockMinutes' && S.passwordless && valueOf(key, b.dataset.value) !== NEVER_LOCK;
+    });
     setRoving(chips, Math.max(0, chips.findIndex((b) => valueOf(key, b.dataset.value) === value)));
     $(group.getAttribute('aria-describedby')).textContent = hintFor(key, value);
   }
@@ -207,6 +219,7 @@ function showNeverForm(open) {
   if (open) {
     setExpanded($('pwToggle'), $('pwForm'), false);
     resetPwForm();
+    showRemoveForm(false);
     $('neverWarn').textContent = desktop
       ? t('settings.neverWarnDesktop', null,
         'ロックしないと、この PC であなたの Windows アカウントを使える人なら誰でも、マスターパスワードなしで保管庫を見たり、パスワードを使ったりできます。保管庫の鍵はこの PC に保存され、アプリや PC を再起動してもひらいたままになります。鍵のボタンでいつでも手動でロックできます。')
@@ -273,24 +286,99 @@ async function changePassword(e) {
   const confirm = $('pwConfirm').value;
   const err = $('pwErr');
   const fail = (msg, el) => { err.textContent = msg; shake(el); el.focus(); };
-  if (!current) return fail(t('いまのマスターパスワードを入力してください'), $('pwCurrent'));
+  const adding = S.passwordless;
+  if (!adding && !current) return fail(t('いまのマスターパスワードを入力してください'), $('pwCurrent'));
   if (next.length < 10) return fail(t('新しいパスワードは 10 文字以上にしてください'), $('pwNext'));
   if (strengthOf(next).level < 2) return fail(t('推測されやすいパスワードです。単語を足すか、記号や数字を混ぜてください'), $('pwNext'));
   if (next !== confirm) return fail(t('確認用のパスワードが一致しません'), $('pwConfirm'));
-  if (next === current) return fail(t('いまと同じパスワードです'), $('pwNext'));
+  if (!adding && next === current) return fail(t('いまと同じパスワードです'), $('pwNext'));
   const btn = $('pwSubmit');
   setBusy(btn, true);
   err.textContent = '';
   try {
     const token = liveToken();
-    await call(MSG.VAULT_CHANGE_PASSWORD, { current, next });
+    const res = await call(MSG.VAULT_CHANGE_PASSWORD, { current: adding ? '' : current, next });
     if (!live(token)) return;
     resetPwForm();
     setExpanded($('pwToggle'), $('pwForm'), false);
     setCmd('akari passwd');
+    if (res?.added) {
+      await passwordChanged(false);
+      toast(t('マスターパスワードを設定しました'), hintFor('autoLockMinutes', S.settings.autoLockMinutes));
+      $('pwToggle').focus();
+      return;
+    }
     toast(t('マスターパスワードを変更しました'), t('次回からは新しいパスワードでひらきます'));
   } catch (e2) {
     if (e2?.code === ERR.BAD_PASSWORD) fail(t('いまのマスターパスワードが違います'), $('pwCurrent'));
+    else err.textContent = t('変更できませんでした（{why}）', { why: errText(e2) });
+  } finally {
+    setBusy(btn, false);
+  }
+}
+
+// The vault gained or lost its master password: the auto-lock setting moved with it.
+async function passwordChanged(passwordless) {
+  emit('passwordlessChanged', passwordless);
+  try {
+    setSettings(await call(MSG.SETTINGS_GET));
+  } catch { }
+  syncChips();
+  syncPasswordRow();
+  emit('settingsChanged', 'autoLockMinutes');
+}
+
+function syncPasswordRow() {
+  const none = S.passwordless;
+  $('pwNone').hidden = !none;
+  $('pwToggleText').textContent = none ? t('設定する') : t('変更する');
+  $('pwToggle').setAttribute('aria-label', none ? t('マスターパスワードを設定する') : t('マスターパスワードを変更する'));
+  $('pwCurrentRow').hidden = none;
+  $('pwSubmit').querySelector('.go-label').textContent = none ? t('パスワードを設定') : t('パスワードを変更');
+  $('pwNote').textContent = none
+    ? t('settings.pwAddNote', null, '設定すると、Akari をひらくときにこのパスワードを使います。自動ロックは 15 分になります（あとで変えられます）。忘れると、だれにも復元できません。')
+    : t('忘れると、だれにも復元できません。前に書き出した Akari バックアップは、書き出したときのパスワードで開きます。');
+  $('pwRemoveToggle').hidden = none;
+  if (none) showRemoveForm(false);
+}
+
+function showRemoveForm(open) {
+  setExpanded($('pwRemoveToggle'), $('pwRemoveForm'), open);
+  $('pwRemoveCurrent').value = '';
+  $('pwRemoveErr').textContent = '';
+  if (!open) return;
+  showNeverForm(false);
+  setExpanded($('pwToggle'), $('pwForm'), false);
+  resetPwForm();
+  $('pwRemoveWarn').textContent = desktop
+    ? t('settings.pwRemoveWarnDesktop', null,
+      'マスターパスワードを外すと、Akari はロックしなくなります。この PC であなたの Windows アカウントを使える人なら誰でも、保管庫を見たり、パスワードを使ったりできます。保管庫のファイルも、手に入れた人なら読めます。前に書き出した Akari バックアップは、書き出したときのパスワードで開きます。')
+    : t('settings.pwRemoveWarn', null,
+      'マスターパスワードを外すと、Akari はロックしなくなります。この PC でブラウザを開ける人なら誰でも、保管庫を見たり、パスワードやパスキーを使ったりできます。保管庫のデータも、手に入れた人なら読めます。前に書き出した Akari バックアップは、書き出したときのパスワードで開きます。');
+  $('pwRemoveCurrent').focus();
+}
+
+async function removePassword(e) {
+  e.preventDefault();
+  const pw = $('pwRemoveCurrent');
+  const err = $('pwRemoveErr');
+  const fail = (msg) => { err.textContent = msg; shake(pw.closest('.field')); pw.focus(); };
+  if (!pw.value) return fail(t('いまのマスターパスワードを入力してください'));
+  const btn = $('pwRemoveSubmit');
+  setBusy(btn, true);
+  err.textContent = '';
+  const token = liveToken();
+  try {
+    await call(MSG.VAULT_REMOVE_PASSWORD, { current: pw.value });
+    if (!live(token)) return;
+    showRemoveForm(false);
+    setCmd('akari passwd --remove');
+    await passwordChanged(true);
+    toast(t('マスターパスワードを外しました'), t('settings.pwRemovedSub', null, 'Akari はロックしません。設定からいつでも付け直せます'));
+    $('pwToggle').focus();
+  } catch (e2) {
+    if (!live(token)) return;
+    if (e2?.code === ERR.BAD_PASSWORD) fail(t('いまのマスターパスワードが違います'));
     else err.textContent = t('変更できませんでした（{why}）', { why: errText(e2) });
   } finally {
     setBusy(btn, false);
@@ -411,6 +499,8 @@ export function openSettings({ page: start = 'main' } = {}) {
   showNeverForm(false);
   resetPwForm();
   setExpanded($('pwToggle'), $('pwForm'), false);
+  showRemoveForm(false);
+  syncPasswordRow();
   resetEmail();
   showPage('main', { focus: false });
   restoreFocus = keepFocus();
@@ -437,6 +527,7 @@ export function closeSettings() {
   if (!$('genSheet').classList.contains('open')) $('scrim').classList.remove('on');
   showNeverForm(false);
   resetPwForm();
+  showRemoveForm(false);
   resetEmail();
   showPage('main', { focus: false });
   syncInert();
@@ -480,11 +571,18 @@ export function initSettings() {
   $('neverCancel').addEventListener('click', () => { showNeverForm(false); chipOf('autoLockMinutes', NEVER_LOCK)?.focus(); });
   $('pwToggle').addEventListener('click', () => {
     const open = $('pwToggle').getAttribute('aria-expanded') !== 'true';
-    if (open) showNeverForm(false);
+    if (open) {
+      showNeverForm(false);
+      showRemoveForm(false);
+    }
     setExpanded($('pwToggle'), $('pwForm'), open);
-    if (open) $('pwCurrent').focus();
+    if (open) (S.passwordless ? $('pwNext') : $('pwCurrent')).focus();
     else resetPwForm();
   });
+  $('pwRemoveToggle').addEventListener('click', () => showRemoveForm($('pwRemoveToggle').getAttribute('aria-expanded') !== 'true'));
+  $('pwRemoveForm').addEventListener('submit', removePassword);
+  $('pwRemoveCurrent').addEventListener('input', () => { $('pwRemoveErr').textContent = ''; });
+  $('pwRemoveCancel').addEventListener('click', () => { showRemoveForm(false); $('pwRemoveToggle').focus(); });
   $('pwNext').addEventListener('input', updatePwMeter);
   $('pwConfirm').addEventListener('input', updatePwMeter);
   $('pwForm').addEventListener('submit', changePassword);

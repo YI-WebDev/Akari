@@ -150,13 +150,13 @@ test('settings: "ロックしない" needs the master password, opens again afte
 
 test('setup → unlocked; storage holds only ciphertext; session holds the DEK', async () => {
   const { call, chrome, svc } = makeService();
-  assert.deepEqual(await call(MSG.VAULT_STATUS), { initialized: false, locked: true });
+  assert.deepEqual(await call(MSG.VAULT_STATUS), { initialized: false, locked: true, passwordless: false });
   await assert.rejects(call(MSG.VAULT_SETUP, { masterPassword: 'short' }), { code: 'INVALID' });
   let fired = 0;
   svc.onUnlocked(() => { fired++; });
   await call(MSG.VAULT_SETUP, { masterPassword: PW });
   assert.equal(fired, 1);
-  assert.deepEqual(await call(MSG.VAULT_STATUS), { initialized: true, locked: false });
+  assert.deepEqual(await call(MSG.VAULT_STATUS), { initialized: true, locked: false, passwordless: false });
   const record = chrome.storage.local.map.get(VAULT_KEY);
   assert.equal(record.version, 1);
   assert.ok(!JSON.stringify(record).includes(PW));
@@ -1747,4 +1747,106 @@ test('apps: vault/export writes version 2 only while a live login has apps', asy
   assert.equal(JSON.parse((await call(MSG.VAULT_EXPORT)).json).version, 2);
   await call(MSG.VAULT_DELETE_ITEM, { id: item.id });
   assert.equal(JSON.parse((await call(MSG.VAULT_EXPORT)).json).version, 1, 'trashed links do not raise the version');
+});
+
+async function setupOpen(opts) {
+  const ctx = makeService(opts);
+  await ctx.call(MSG.VAULT_SETUP, { passwordless: true });
+  return ctx;
+}
+
+const restart = (chrome) => makeService({ chrome: fakeChrome({ local: chrome.storage.local, session: fakeArea() }) });
+
+test('no password: setup opens a passwordless vault that never locks', async () => {
+  const { call, chrome } = await setupOpen();
+  assert.deepEqual(await call(MSG.VAULT_STATUS), { initialized: true, locked: false, passwordless: true });
+  const record = chrome.storage.local.map.get(VAULT_KEY);
+  assert.equal(record.passwordless, true);
+  const { openVaultRecord, NO_PASSWORD } = await import('../../extension/src/lib/vault.js');
+  await openVaultRecord(record, NO_PASSWORD);
+  assert.equal(chrome.storage.local.map.get(SETTINGS_KEY).autoLockMinutes, NEVER_LOCK);
+  assert.ok(chrome.storage.local.map.has(KEEP_KEY), 'the key is kept like "never lock"');
+  assert.equal(chrome.alarms.map.has(AUTOLOCK_ALARM), false);
+  assert.equal((await call(MSG.VAULT_GET_ALL)).passwordless, true);
+});
+
+test('no password: a lock, a restart or a lost keep opens again without asking', async () => {
+  const { call, chrome } = await setupOpen();
+  await call(MSG.VAULT_SAVE_ITEM, { item: { title: 'Kept' } });
+  await call(MSG.VAULT_LOCK);
+  assert.equal((await call(MSG.VAULT_STATUS)).locked, false);
+  assert.equal((await call(MSG.VAULT_GET_ALL)).items[0].title, 'Kept');
+
+  const again = restart(chrome);
+  assert.equal((await again.call(MSG.VAULT_STATUS)).locked, false);
+  chrome.storage.local.map.delete(KEEP_KEY);
+  const bare = restart(chrome);
+  assert.equal((await bare.call(MSG.VAULT_GET_ALL)).items[0].title, 'Kept');
+  assert.ok(chrome.storage.local.map.has(KEEP_KEY), 'the kept key comes back');
+  await bare.call(MSG.VAULT_UNLOCK, { masterPassword: '' });
+});
+
+test('no password: auto-lock cannot be turned back on; the password check is not asked for', async () => {
+  const { call, svc } = await setupOpen();
+  await assert.rejects(call(MSG.SETTINGS_SET, { patch: { autoLockMinutes: 15 } }), { code: 'INVALID' });
+  await assert.rejects(call(MSG.SETTINGS_SET, { patch: { autoLockMinutes: 0 } }), { code: 'INVALID' });
+  await call(MSG.SETTINGS_SET, { patch: { autoLockMinutes: NEVER_LOCK } });
+  await call(MSG.SETTINGS_SET, { patch: { theme: 'light' } });
+  assert.equal(await svc.verifyMasterPassword('anything'), false, 'nothing proves who is there (passkey UV)');
+  const { NO_PASSWORD } = await import('../../extension/src/lib/vault.js');
+  assert.equal(await svc.verifyMasterPassword(NO_PASSWORD), false, 'not even the fixed public value');
+  assert.equal(await svc.isPasswordless(), true);
+  const plain = await call(MSG.VAULT_EXPORT_PLAIN, { format: 'csv' });
+  assert.equal(typeof plain.text, 'string');
+});
+
+test('no password: setting a password makes the vault lockable again', async () => {
+  const { call, chrome } = await setupOpen();
+  await call(MSG.VAULT_SAVE_ITEM, { item: { title: 'Mine' } });
+  await assert.rejects(call(MSG.VAULT_CHANGE_PASSWORD, { current: '', next: 'short' }), { code: 'INVALID' });
+  assert.deepEqual(await call(MSG.VAULT_CHANGE_PASSWORD, { current: '', next: PW }), { added: true });
+  assert.equal(chrome.storage.local.map.get(VAULT_KEY).passwordless, undefined);
+  assert.equal(chrome.storage.local.map.get(SETTINGS_KEY).autoLockMinutes, 15);
+  assert.equal(chrome.storage.local.map.has(KEEP_KEY), false);
+  assert.deepEqual(chrome.alarms.map.get(AUTOLOCK_ALARM), { delayInMinutes: 15 });
+  assert.equal((await call(MSG.VAULT_GET_ALL)).passwordless, false);
+  await call(MSG.VAULT_LOCK);
+  assert.deepEqual(await call(MSG.VAULT_STATUS), { initialized: true, locked: true, passwordless: false });
+  await assert.rejects(call(MSG.VAULT_UNLOCK, { masterPassword: '' }), { code: 'BAD_PASSWORD' });
+  await call(MSG.VAULT_UNLOCK, { masterPassword: PW });
+  assert.equal((await call(MSG.VAULT_GET_ALL)).items[0].title, 'Mine');
+});
+
+test('removing the password needs it, then the vault opens without one', async () => {
+  const { call, chrome } = await setupUnlocked();
+  await call(MSG.VAULT_SAVE_ITEM, { item: { title: 'Mine' } });
+  await assert.rejects(call(MSG.VAULT_REMOVE_PASSWORD, { current: 'wrong-password' }), { code: 'BAD_PASSWORD' });
+  assert.equal((await call(MSG.VAULT_STATUS)).passwordless, false);
+  await call(MSG.VAULT_REMOVE_PASSWORD, { current: PW });
+  assert.equal(chrome.storage.local.map.get(VAULT_KEY).passwordless, true);
+  assert.equal(chrome.storage.local.map.get(SETTINGS_KEY).autoLockMinutes, NEVER_LOCK);
+  assert.equal(chrome.alarms.map.has(AUTOLOCK_ALARM), false);
+  const again = restart(chrome);
+  assert.deepEqual(await again.call(MSG.VAULT_STATUS), { initialized: true, locked: false, passwordless: true });
+  assert.equal((await again.call(MSG.VAULT_GET_ALL)).items[0].title, 'Mine');
+});
+
+test('removing the password is refused while locked', async () => {
+  const { call } = await setupUnlocked();
+  await call(MSG.VAULT_LOCK);
+  await assert.rejects(call(MSG.VAULT_REMOVE_PASSWORD, { current: PW }), { code: 'LOCKED' });
+});
+
+test('no password: the backup gets a password of its own', async () => {
+  const { call } = await setupOpen();
+  await call(MSG.VAULT_SAVE_ITEM, { item: { title: 'Backed up' } });
+  await assert.rejects(call(MSG.VAULT_EXPORT), { code: 'INVALID' });
+  await assert.rejects(call(MSG.VAULT_EXPORT, { password: 'short' }), { code: 'INVALID' });
+  const { json } = await call(MSG.VAULT_EXPORT, { password: 'backup-password-1' });
+  const parsed = JSON.parse(json);
+  assert.equal(parsed.vault.passwordless, undefined);
+  const { importBackup, NO_PASSWORD } = await import('../../extension/src/lib/vault.js');
+  await assert.rejects(importBackup(json, NO_PASSWORD));
+  const data = await importBackup(json, 'backup-password-1');
+  assert.equal(data.items[0].title, 'Backed up');
 });

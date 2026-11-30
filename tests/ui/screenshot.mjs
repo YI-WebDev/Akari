@@ -2438,28 +2438,52 @@ function desktopScenarios() {
     const setup = await desktop('desktop-setup', 'saved', { state: 'setup' });
     await setup.page.waitForSelector('#gate.on');
     expect(await setup.page.locator('#gate').getAttribute('data-mode') === 'setup', 'gate is in setup mode');
-    const btn = setup.page.locator('#gate button.gate-setup');
+    const btn = setup.page.locator('#gate #gateBackup');
     expect(await btn.count() === 1, 'one backup-start button');
-    expect(await btn.textContent() === 'Akari のバックアップから始める', 'button label');
+    expect(await btn.locator('.gate-alt-label').textContent() === 'Akari のバックアップから始める', 'button label');
     expect(await btn.isVisible(), 'visible on the setup screen');
-    expect(await setup.page.evaluate(() => document.querySelector('#setupForm').nextElementSibling?.tagName === 'BUTTON'), 'sits right after #setupForm');
+    await settle(setup.page);
+    await shot(setup.page, 'desktop-setup');
+    expect(await setup.page.evaluate(() => document.querySelector('#setupForm').nextElementSibling?.id === 'gateAltBox'), 'the other ways to start sit right after #setupForm');
+    expect((await setup.page.locator('#gateAlt > button').evaluateAll((b) => b.map((x) => x.id))).join() === 'gateBackup,noPwOpen', 'backup first, then without a password');
     expect(await setup.page.evaluate(() => window.__AKARI_PLATFORM__.startFromBackup) === 0, 'not called before the click');
     await btn.click();
     await setup.page.waitForFunction(() => window.__AKARI_PLATFORM__.startFromBackup === 1);
     expect(await setup.page.evaluate(() => window.__AKARI_PLATFORM__.startFromBackup) === 1, 'click calls startFromBackup once');
+    // Making the vault: the other ways to start step aside, and with every progress line (and the
+    // Caps Lock line, the tallest case) the screen still fits 480px.
+    await setup.page.fill('#setupPw', 'Hoshi-Kumo-Yama-27!');
+    await setup.page.fill('#setupPw2', 'Hoshi-Kumo-Yama-27!');
+    await setup.page.evaluate(() => {
+      document.getElementById('setupCaps').textContent = 'Caps Lock';
+      window.__bootSeen = [];
+      new MutationObserver(() => {
+        const r = document.querySelector('.gate-inner').getBoundingClientRect();
+        window.__bootSeen.push({ altHidden: document.getElementById('gateAltBox').hidden, top: r.top, bottom: r.bottom });
+      }).observe(document.getElementById('bootLog'), { childList: true });
+    });
+    await setup.page.click('#setupSubmit');
+    await setup.page.evaluate(() => document.getElementById('gateBackup').click());
+    await setup.page.waitForFunction(() => window.__bootSeen.length >= 3);
+    const seen = await setup.page.evaluate(() => window.__bootSeen);
+    expect(seen.every((x) => x.altHidden), `hidden while the vault is made (${JSON.stringify(seen)})`);
+    expect(seen.every((x) => x.top >= 0 && x.bottom <= 480), `fits 480px while the vault is made (${JSON.stringify(seen)})`);
+    expect(await setup.page.evaluate(() => window.__AKARI_PLATFORM__.startFromBackup) === 1, 'no backup start while the vault is made');
     await setup.ctx.close();
 
     const lock = await desktop('desktop-lock', 'saved', { state: 'locked' });
     await lock.page.waitForSelector('#gate.on');
     expect(await lock.page.locator('#gate').getAttribute('data-mode') === 'lock', 'gate is in lock mode');
-    const lbtn = lock.page.locator('#gate button.gate-setup');
+    const lbtn = lock.page.locator('#gate #gateBackup');
     expect(await lbtn.count() === 1, 'the button exists in the DOM on the lock screen');
     expect(!(await lbtn.isVisible()), 'but it is not visible on the lock screen');
+    expect(!(await lock.page.locator('#gateAltBox').isVisible()), 'nor is the list of other ways to start');
     await lock.ctx.close();
 
     const plain = await open({ name: 'extension-setup', state: 'setup' });
     await plain.page.waitForSelector('#gate.on');
-    expect(await plain.page.locator('button.gate-setup').count() === 0, 'the extension has no backup-start button');
+    expect(await plain.page.locator('#gateBackup').count() === 0, 'the extension has no backup-start button');
+    expect((await plain.page.locator('#gateAlt > button').evaluateAll((b) => b.map((x) => x.id))).join() === 'noPwOpen', 'just "without a password"');
     expect(await plain.page.evaluate(() => window.__akariPlatform === undefined), 'no platform object without the desktop switch');
     await plain.ctx.close();
   };

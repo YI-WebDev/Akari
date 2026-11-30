@@ -1,5 +1,5 @@
 import { MSG, ERR } from '../../shared/messages.js';
-import { S, call, errText, liveToken, live, emit } from '../state.js';
+import { S, call, errText, liveToken, live, emit, strengthOf } from '../state.js';
 import { h, clear } from './dom.js';
 import { yyyymmdd } from './format.js';
 import { shake, rise } from './fx.js';
@@ -9,6 +9,7 @@ import { platform } from '../../shared/platform.js';
 
 const $ = (id) => document.getElementById(id);
 const PGP_MIN = 8;
+const BACKUP_PW_MIN = 10;
 
 export const FORMATS = Object.freeze([
   { id: 'akari', arg: 'akari', name: 'Akari バックアップ', desc: '暗号化・Akari で読み込める', ext: 'json', plain: false },
@@ -34,7 +35,7 @@ export function resetExport() {
   busy = false;
   fmt = 'akari';
   inner = 'csv';
-  for (const k of ['master', 'pass', 'pass2']) if (els[k]) els[k].value = '';
+  for (const k of ['master', 'pass', 'pass2', 'bpass', 'bpass2']) if (els[k]) els[k].value = '';
   els = {};
   clear($('exportPage'));
 }
@@ -69,6 +70,8 @@ export function openExport({ focus = true } = {}) {
   const [master, masterField] = field('expMaster', t('確認のため'), t('マスターパスワード'), 'current-password');
   const [pass, passField] = field('expPass', t('{n} 文字以上', { n: PGP_MIN }), t('PGP のパスフレーズ'), 'new-password');
   const [pass2, pass2Field] = field('expPass2', t('もう一度'), t('PGP のパスフレーズ（確認）'), 'new-password');
+  const [bpass, bpassField] = field('expBackupPw', t('{n} 文字以上', { n: BACKUP_PW_MIN }), t('バックアップのパスワード'), 'new-password');
+  const [bpass2, bpass2Field] = field('expBackupPw2', t('もう一度'), t('バックアップのパスワード（確認）'), 'new-password');
   const innerPick = h('div', { id: 'expInner', class: 'chips', role: 'radiogroup', 'aria-labelledby': 'expInnerK' },
     ...INNER.map((id) => h('button', { type: 'button', role: 'radio', dataset: { inner: id }, onclick: () => setInner(id) }, formatOf(id).name)));
   arrowNav(innerPick, 'button', { onMove: (b) => b.click() });
@@ -86,13 +89,19 @@ export function openExport({ focus = true } = {}) {
     h('span', { id: 'expInnerK', class: 'io-k' }, t('中身')), innerPick);
   const pgpRow = h('div', { class: 'io-row io-row-wide', hidden: true },
     h('label', { class: 'io-k', for: 'expPass' }, t('PGP パスフレーズ')), h('div', { class: 'io-pair' }, passField, pass2Field));
+  // Without a master password the vault itself is not protected, so the backup file gets a password of its own.
+  const backupRow = h('div', { class: 'io-row io-row-wide', hidden: true },
+    h('label', { class: 'io-k', for: 'expBackupPw' }, t('パスワード')), h('div', { class: 'io-pair' }, bpassField, bpass2Field));
   const form = h('form', { class: 'io-form', novalidate: true, 'aria-label': t('エクスポート'), 'data-f': '' },
-    masterRow, innerRow, pgpRow, h('div', { class: 'io-foot' }, err, goBtn));
+    masterRow, innerRow, pgpRow, backupRow, h('div', { class: 'io-foot' }, err, goBtn));
   form.addEventListener('submit', doExport);
   form.addEventListener('input', () => { if (!busy) els.err.textContent = ''; });
   const cmd = cmdLine('');
 
-  els = { list, master, masterField, pass, passField, pass2, pass2Field, innerPick, warn, note, attNote, err, go: goBtn, log, masterRow, innerRow, pgpRow, cmd };
+  els = {
+    list, master, masterField, pass, passField, pass2, pass2Field, bpass, bpassField, bpass2, bpass2Field, innerPick, warn, note, attNote, err,
+    go: goBtn, log, masterRow, innerRow, pgpRow, backupRow, cmd,
+  };
   clear(page);
   page.append(cmd, list, h('div', { 'data-f': '' }, warn, note, attNote), form, log);
   page.scrollTop = 0;
@@ -106,6 +115,7 @@ function select(id) {
   const was = withPgp();
   fmt = id;
   if (was && !withPgp()) { els.pass.value = ''; els.pass2.value = ''; }
+  if (id !== 'akari') { els.bpass.value = ''; els.bpass2.value = ''; }
   els.err.textContent = '';
   els.log.replaceChildren();
   sync();
@@ -129,9 +139,11 @@ function sync() {
   setRoving(innerBtns, innerBtns.findIndex((b) => b.dataset.inner === inner));
   els.cmd.querySelector('.io-cmd-text').textContent = `akari export --format ${p.arg}${pgp ? ' --pgp' : ''}`;
   const needsMaster = f.plain || pgp;
-  els.masterRow.hidden = !needsMaster;
+  const ownPassword = fmt === 'akari' && S.passwordless;
+  els.masterRow.hidden = !needsMaster || S.passwordless;
   els.innerRow.hidden = !pgp;
   els.pgpRow.hidden = !pgp;
+  els.backupRow.hidden = !ownPassword;
   els.warn.hidden = !needsMaster;
   els.note.hidden = needsMaster;
   els.attNote.hidden = fmt === 'akari' || !S.items.some((it) => it.attachments?.length);
@@ -140,7 +152,9 @@ function sync() {
   els.warn.querySelector('.io-alert-text').textContent = pgp
     ? t('PGP のパスフレーズで暗号化して保存します（.{ext}.pgp）。gpg など OpenPGP に対応したアプリで開けます。パスフレーズを忘れると開けません。', { ext: p.ext })
     : t('このファイルは暗号化されません。開けばだれでもパスワードを読めます。使い終わったら削除してください。');
-  els.note.textContent = t('Akari のマスターパスワードで暗号化されたまま書き出します。読み込むときも、書き出したときのマスターパスワードを使います。');
+  els.note.textContent = ownPassword
+    ? t('settings.backupOwnPassword', null, 'マスターパスワードがないので、このファイルにだけパスワードをかけて書き出します。読み込むときは、このパスワードを使います。忘れると開けません。')
+    : t('Akari のマスターパスワードで暗号化されたまま書き出します。読み込むときも、書き出したときのマスターパスワードを使います。');
   els.go.querySelector('.go-label').textContent = pgp ? t('暗号化して書き出す') : f.plain ? t('平文で書き出す') : t('書き出す');
   els.go.classList.toggle('danger', f.plain);
 }
@@ -152,7 +166,7 @@ function fail(msg, wrap, input) {
 }
 
 function wipeInputs() {
-  for (const k of ['master', 'pass', 'pass2']) if (els[k]) els[k].value = '';
+  for (const k of ['master', 'pass', 'pass2', 'bpass', 'bpass2']) if (els[k]) els[k].value = '';
 }
 
 function done(name, count, { plain }) {
@@ -177,8 +191,8 @@ async function doExport(e) {
   els.log.replaceChildren();
   if (f.id === 'akari') return exportBackup();
 
-  const masterPassword = els.master.value;
-  if (!masterPassword) return fail(t('マスターパスワードを入力してください'), els.masterField, els.master);
+  const masterPassword = S.passwordless ? '' : els.master.value;
+  if (!S.passwordless && !masterPassword) return fail(t('マスターパスワードを入力してください'), els.masterField, els.master);
   const encrypt = withPgp();
   const out = payload();
   let passphrase = '';
@@ -262,14 +276,26 @@ async function noteBackup() {
   emit('backupDone');
 }
 
+function backupPassword() {
+  if (!S.passwordless) return { password: undefined };
+  const pw = els.bpass.value;
+  if (pw.length < BACKUP_PW_MIN) return { error: [t('パスワードは {n} 文字以上にしてください', { n: BACKUP_PW_MIN }), els.bpassField, els.bpass] };
+  if (strengthOf(pw).level < 2) return { error: [t('推測されやすいパスワードです。単語を足すか、記号や数字を混ぜてください'), els.bpassField, els.bpass] };
+  if (pw !== els.bpass2.value) return { error: [t('確認用のパスワードが一致しません'), els.bpass2Field, els.bpass2] };
+  return { password: pw };
+}
+
 async function exportBackup() {
+  const { password, error } = backupPassword();
+  if (error) return fail(...error);
   const my = run;
   const token = liveToken();
   busy = true;
   setBusy(els.go, true);
   els.log.replaceChildren(logLine('run', t('書き出し中'), t('Akari バックアップ')));
   try {
-    const res = await call(MSG.VAULT_EXPORT);
+    const res = await call(MSG.VAULT_EXPORT, password === undefined ? undefined : { password });
+    wipeInputs();
     if (my !== run || !live(token)) return;
     const json = typeof res?.json === 'string' ? res.json : JSON.stringify(res?.json ?? res);
     const name = `akari-backup-${yyyymmdd()}.json`;

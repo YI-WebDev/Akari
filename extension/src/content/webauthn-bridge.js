@@ -256,7 +256,10 @@
       return;
     }
     const code = res && res.error && res.error.code;
-    if (code === 'LOCKED') {
+    // LOCKED: the vault locked under the card. UV_REQUIRED: the master password
+    // was removed under it and the site requires user verification. Either way
+    // the request starts again and the window says why.
+    if (code === 'LOCKED' || code === 'UV_REQUIRED') {
       closeCard();
       forward(d);
       return;

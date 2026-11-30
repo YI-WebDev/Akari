@@ -318,3 +318,31 @@ test('a passkey imported from Proton Pass signs in on the card', async () => {
   const sitesKey = createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y }, format: 'jwk' });
   assert.equal(nodeVerify('sha256', signed, { key: sitesKey, dsaEncoding: 'der' }, Buffer.from(a.signature, 'base64')), true);
 });
+
+// Last: it removes the master password.
+test('a card shown before the master password is removed opens the window, which says why', async () => {
+  await page.bringToFront();
+  const result = page.evaluate(() => navigator.credentials.get({
+    publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: location.hostname, userVerification: 'required' },
+  }).then((c) => c.type, (e) => e.name));
+  await cardFocused(page);
+  const removed = await send('vault/removePassword', { current: MASTER });
+  assert.equal(removed.ok, true, JSON.stringify(removed));
+
+  const popup = ext.context.waitForEvent('page', { predicate: (p) => p.url().includes('/src/passkey/passkey.html'), timeout: 15000 });
+  let opened = false;
+  popup.then(() => { opened = true; }, () => {});
+  for (let i = 0; i < 40 && !opened; i++) {
+    await page.mouse.click(...cardRow(page));
+    await sleep(200);
+  }
+  const win = await popup;
+  await win.waitForLoadState('domcontentloaded');
+  const uv = win.locator(`${screen('get')} .uv`);
+  await uv.waitFor();
+  assert.match(await uv.locator('.label').textContent(), /マスターパスワードを設定すると使えます/);
+  assert.equal(await uv.locator('.pw').isVisible(), false, 'no password field to fill');
+  assert.equal(await win.locator(`${screen('get')} [data-act="primary"]`).isDisabled(), true);
+  await win.locator(`${screen('get')} [data-act="cancel"]`).click();
+  assert.equal(await result, 'NotAllowedError');
+});

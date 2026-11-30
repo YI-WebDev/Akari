@@ -106,6 +106,7 @@ const ICONS = {
   calendar: [['rect', { x: 3, y: 5, width: 18, height: 16, rx: 2 }], ['path', { d: 'M3 10h18M8 3v4M16 3v4' }]],
   text: [['path', { d: 'M4 6h16M4 10h11M4 14h16M4 18h8' }]],
   otp: [['path', { d: 'M4 6h4M10 6h4M16 6h4' }], ['path', { d: 'M5 12v8M9.67 12v8M14.33 14.5v5.5M19 17v3' }]],
+  unlock: [['rect', { x: 4, y: 11, width: 16, height: 10, rx: 2 }], ['path', { d: 'M8 11V7a4 4 0 0 1 7.75-1.4' }]],
 };
 
 export function icon(name, size = 14, strokeWidth) {

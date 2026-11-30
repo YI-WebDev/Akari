@@ -504,3 +504,42 @@ test('service: localhost over http is allowed', async () => {
   assert.equal(clientData.origin, 'http://localhost:8787');
   assert.equal(clientData.type, 'webauthn.create');
 });
+
+test('service: without a master password the card never sets UV, and a site that requires it goes to the window', async () => {
+  const chrome = makeChrome();
+  // The real service's check fails for every password while the vault has none,
+  // the fixed public value included (vault-service.test.js checks that).
+  const vault = { ...makeVault(), isPasswordless: async () => true, verifyMasterPassword: async () => false };
+  const svc = createPasskeyService({ chrome, vault });
+  const UV = 0x04;
+
+  // userVerification 'preferred': the card, without the UV flag.
+  const preferred = createOptions({ authenticatorSelection: { residentKey: 'required', userVerification: 'preferred' } });
+  assert.ok((await svc.handleCreate({ options: preferred }, contentSender())).inline);
+  const { credential } = await svc.handleSave({ options: preferred, vault: 'personal' }, contentSender());
+  assert.equal(fromB64url(credential.response.authenticatorData)[32] & UV, 0, 'saved without UV');
+  const getPreferred = { challenge: toB64url(rand(32)), rpId: RP_ID, userVerification: 'preferred' };
+  assert.ok((await svc.handleGet({ options: getPreferred }, contentSender())).inline);
+  const { credential: assertion } = await svc.handleAssert({ options: getPreferred, credentialId: credential.id }, contentSender());
+  assert.equal(fromB64url(assertion.response.authenticatorData)[32] & UV, 0, 'signed in without UV');
+
+  // userVerification 'required': no card; the card's own messages refuse it too.
+  const getRequired = { ...getPreferred, challenge: toB64url(rand(32)), userVerification: 'required' };
+  await rejectsWith(svc.handleAssert({ options: getRequired, credentialId: credential.id }, contentSender()), 'UV_REQUIRED');
+  await rejectsWith(svc.handleSave({ options: createOptions({ user: { id: toB64url(utf8('user-9')), name: 'z', displayName: 'Z' } }), vault: 'personal' }, contentSender()), 'UV_REQUIRED');
+  await rejectsWith(svc.handleGet({ options: getRequired, mediation: 'conditional' }, contentSender()), 'FALLBACK');
+  const p = svc.handleGet({ options: getRequired }, contentSender());
+  const w = await nextWindow(chrome, 1);
+  const info = await svc.handleRequest({ reqId: w.reqId }, windowSender(w.win));
+  assert.deepEqual([info.locked, info.passwordless, info.uv, info.verified], [false, true, 'required', false]);
+  await rejectsWith(svc.handleVerify({ reqId: w.reqId, masterPassword: 'pw' }, windowSender(w.win)), 'BAD_PASSWORD');
+  await rejectsWith(svc.handleRespond({ reqId: w.reqId, approve: true, credentialId: credential.id }, windowSender(w.win)), 'UV_REQUIRED');
+  await svc.handleRespond({ reqId: w.reqId, approve: false }, windowSender(w.win));
+  await rejectsWith(p, 'NOT_ALLOWED');
+
+  const create = svc.handleCreate({ options: createOptions({ user: { id: toB64url(utf8('user-8')), name: 'y', displayName: 'Y' } }) }, contentSender());
+  const w2 = await nextWindow(chrome, 2);
+  assert.equal((await svc.handleRequest({ reqId: w2.reqId }, windowSender(w2.win))).passwordless, true);
+  await svc.handleRespond({ reqId: w2.reqId, approve: false }, windowSender(w2.win));
+  await rejectsWith(create, 'NOT_ALLOWED');
+});

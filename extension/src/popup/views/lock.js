@@ -118,9 +118,13 @@ export function showGate(mode, { instant = false } = {}) {
   if (instant) requestAnimationFrame(() => requestAnimationFrame(() => gate.classList.remove('instant')));
   busy = false;
   bootClear();
-  for (const id of ['lockSubmit', 'setupSubmit']) $(id).classList.remove('busy');
+  for (const id of ['lockSubmit', 'setupSubmit', 'noPwCreate']) $(id)?.classList.remove('busy');
   for (const id of ['lockCaps', 'setupCaps']) clear($(id));
-  if (mode === 'lock') {
+  showNoPassword(false);
+  if (mode === 'lock' && S.passwordless) {
+    $('lockInput').value = '';
+    openWithoutPassword();
+  } else if (mode === 'lock') {
     setRevealed(false);
     $('lockInput').value = '';
     $('lockInput').disabled = false;
@@ -188,6 +192,26 @@ async function unlock(e) {
   await finish(st, { created: false });
 }
 
+// The vault has no master password, so whatever locked it, it simply opens again.
+async function openWithoutPassword() {
+  if (busy) return;
+  busy = true;
+  const st = $('lockStatus');
+  $('lockInput').disabled = true;
+  $('lockSubmit').classList.add('busy');
+  status(st, t('gate.opening', null, '保管庫をひらいています…'));
+  try {
+    await send(MSG.VAULT_UNLOCK, { masterPassword: '' });
+  } catch {
+    busy = false;
+    $('lockSubmit').classList.remove('busy');
+    status(st, t('保管庫を読み込めませんでした'), { err: true });
+    return;
+  }
+  bootLine(t('gate.openKey', null, '鍵を読込'), t('gate.noPassword', null, 'パスワードなし'));
+  await finish(st, { created: false });
+}
+
 async function finish(st, { created }) {
   const push = bootQueue();
   let count = 0;
@@ -201,6 +225,7 @@ async function finish(st, { created }) {
     busy = false;
     $('lockSubmit').classList.remove('busy');
     $('setupSubmit').classList.remove('busy');
+    $('noPwCreate')?.classList.remove('busy');
     if ($('gate').dataset.mode === 'setup') {
       try { await send(MSG.VAULT_LOCK); } catch { }
       setPhase('locked');
@@ -218,6 +243,7 @@ async function finish(st, { created }) {
   busy = false;
   $('lockSubmit').classList.remove('busy');
   $('setupSubmit').classList.remove('busy');
+  $('noPwCreate')?.classList.remove('busy');
 }
 
 function setupState() {
@@ -249,6 +275,9 @@ async function setup(e) {
   busy = true;
   $('setupSubmit').classList.add('busy');
   $('setupSubmit').disabled = true;
+  // The other ways to start step aside while the vault is made: nothing to pick, and the
+  // progress lines stay next to the form (and inside a 480px window).
+  showAlt(false);
   bootClear();
   status(st, t('保管庫を作成しています…'));
   const derive = bootLine(t('鍵を導出'), KDF, { running: true });
@@ -259,6 +288,7 @@ async function setup(e) {
     derive.remove();
     busy = false;
     $('setupSubmit').classList.remove('busy');
+    showAlt(true);
     updateSetup();
     status(st, err?.code === ERR.ALREADY_INITIALIZED ? t('すでに作成されています。開き直してください') : t('作成できませんでした'), { err: true });
     return;
@@ -267,6 +297,96 @@ async function setup(e) {
   $('setupPw2').value = '';
   derive.done(`${KDF} · ${secs(t0)}`);
   await finish(st, { created: true });
+}
+
+function showNoPassword(open) {
+  const box = $('noPwConfirm');
+  if (!box) return;
+  box.hidden = !open;
+  for (const el of document.querySelectorAll('#gate .gate-setup:not(#noPwConfirm)')) el.hidden = open;
+  clear($('noPwStatus'));
+}
+
+async function setupWithoutPassword() {
+  if (busy) return;
+  const st = $('noPwStatus');
+  busy = true;
+  $('noPwCreate').classList.add('busy');
+  bootClear();
+  status(st, t('保管庫を作成しています…'));
+  const keyLine = bootLine(t('gate.makeKey', null, '鍵を生成'), t('gate.noPassword', null, 'パスワードなし'), { running: true });
+  try {
+    await send(MSG.VAULT_SETUP, { passwordless: true });
+  } catch (err) {
+    keyLine.remove();
+    busy = false;
+    $('noPwCreate').classList.remove('busy');
+    status(st, err?.code === ERR.ALREADY_INITIALIZED ? t('すでに作成されています。開き直してください') : t('作成できませんでした'), { err: true });
+    return;
+  }
+  keyLine.done();
+  await finish(st, { created: true });
+}
+
+function addNoPassword() {
+  const warn = platform.kind === 'desktop'
+    ? t('gate.noPwWarnDesktop', null,
+      'パスワードなしで使うと、Akari はロックしません。この PC であなたの Windows アカウントを使える人なら誰でも、保管庫を見たり、パスワードを使ったりできます。保管庫のファイルも、手に入れた人なら読めます。あとから設定でマスターパスワードを付けられます。')
+    : t('gate.noPwWarn', null,
+      'パスワードなしで使うと、Akari はロックしません。この PC でブラウザを開ける人なら誰でも、保管庫を見たり、パスワードやパスキーを使ったりできます。保管庫のデータも、手に入れた人なら読めます。あとから設定でマスターパスワードを付けられます。');
+  const open = altButton('noPwOpen', 'unlock', t('gate.noPwOpen', null, 'パスワードなしで使う'), t('gate.noPwHint', null, 'ロックしません'));
+  const back = h('button', { id: 'noPwBack', class: 'btn-text', type: 'button' }, t('戻る'));
+  const create = h('button', { id: 'noPwCreate', class: 'gate-go danger', type: 'button' }, t('gate.noPwCreate', null, 'パスワードなしで作成'));
+  const box = h('div', { id: 'noPwConfirm', class: 'gate-form gate-setup gate-nopw', role: 'group', 'aria-labelledby': 'noPwTitle', hidden: true },
+    h('div', { id: 'noPwTitle', class: 'gate-label' }, t('gate.noPwTitle', null, 'マスターパスワードなしで使う')),
+    h('p', { id: 'noPwWarn', class: 'gate-note' }, h('span', { class: 'bang', 'aria-hidden': 'true' }, '!'), ' ', warn),
+    h('div', { class: 'gate-row gate-nopw-row' }, back, create),
+    h('div', { id: 'noPwStatus', class: 'gate-status', 'aria-live': 'polite' }));
+  create.setAttribute('aria-describedby', 'noPwWarn');
+  open.addEventListener('click', () => {
+    if (busy) return;
+    showNoPassword(true);
+    back.focus();
+  });
+  back.addEventListener('click', () => {
+    if (busy) return;
+    showNoPassword(false);
+    open.focus();
+  });
+  create.addEventListener('click', setupWithoutPassword);
+  box.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || busy) return;
+    e.preventDefault();
+    showNoPassword(false);
+    open.focus();
+  });
+  altList().append(open);
+  $('gateAltBox').after(box);
+}
+
+// The other ways to start sit together in one quiet list under the form, so they read as
+// alternatives and never compete with "作成". Built on first use: the extension has one row,
+// the desktop app two.
+function altList() {
+  const list = $('gateAlt');
+  if (list) return list;
+  const made = h('div', { id: 'gateAlt', class: 'gate-alt-list', role: 'group', 'aria-labelledby': 'gateAltHead' });
+  $('setupForm').after(h('div', { id: 'gateAltBox', class: 'gate-alt gate-setup' },
+    h('div', { id: 'gateAltHead', class: 'gate-alt-head' }, t('gate.altHead', null, 'ほかの始め方')), made));
+  return made;
+}
+
+function showAlt(on) {
+  const box = $('gateAltBox');
+  if (box) box.hidden = !on;
+}
+
+function altButton(id, iconName, label, hint) {
+  return h('button', { id, class: 'gate-alt-btn', type: 'button' },
+    icon(iconName, 15),
+    h('span', { class: 'gate-alt-label' }, label),
+    hint ? h('span', { class: 'gate-alt-hint' }, hint) : null,
+    icon('chevRight', 13));
 }
 
 export function initGate({ load, enter }) {
@@ -294,17 +414,19 @@ export function initGate({ load, enter }) {
   });
   $('setupForm').addEventListener('submit', setup);
   if (platform.can.startFromBackup) {
-    // gate-setup: hidden on the lock screen like the rest of the setup UI (popup.css).
-    const btn = h('button', { class: 'btn-text gate-setup', type: 'button' }, t('Akari のバックアップから始める'));
+    // In the list of other ways to start, which is hidden on the lock screen like the rest of the setup UI (popup.css).
+    const btn = altButton('gateBackup', 'import', t('Akari のバックアップから始める'));
     btn.addEventListener('click', async () => {
+      if (busy) return;
       try {
         await platform.startFromBackup();
       } catch (err) {
         status($('setupStatus'), t('バックアップから始められませんでした'), { err: true, detail: err?.message || '' });
       }
     });
-    $('setupForm').after(btn);
+    altList().append(btn);
   }
   $('setupPw').addEventListener('input', updateSetup);
   $('setupPw2').addEventListener('input', updateSetup);
+  addNoPassword();
 }

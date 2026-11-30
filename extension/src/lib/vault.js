@@ -1,5 +1,6 @@
 export {
   VAULT_VERSION, checkRecord, createVault, createVaultRecord, openVaultRecord, readVaultData, sealData,
+  NO_PASSWORD, isPasswordless, createPasswordlessVault,
 } from './vault/record.js';
 export { DATA_SCHEMA, defaultData, migrateData } from './vault/schema.js';
 export {
