@@ -52,6 +52,18 @@ export async function createVault(password, data, { iterations = PBKDF2_ITERATIO
   return { record, dek };
 }
 
+// A vault without a master password is an ordinary record wrapped with this fixed, public value
+// instead of a secret, so anyone who can read the storage can open it. `passwordless: true` tells
+// Akari to open it with this value. The value is public, so slowing the derivation down protects nothing.
+export const NO_PASSWORD = 'akari:no-master-password';
+
+export const isPasswordless = (record) => isObject(record) && record.passwordless === true;
+
+export async function createPasswordlessVault(data) {
+  const { record, dek } = await createVault(NO_PASSWORD, data, { iterations: MIN_ITERATIONS });
+  return { record: { ...record, passwordless: true }, dek };
+}
+
 export async function createVaultRecord(password, data, opts) {
   return (await createVault(password, data, opts)).record;
 }

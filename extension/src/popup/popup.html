@@ -224,11 +224,12 @@
         <div class="set-row">
           <div class="set-label">マスターパスワード</div>
           <div class="set-body">
+            <p id="pwNone" class="set-hint" hidden>マスターパスワードはありません。Akari はロックしません</p>
             <button id="pwToggle" class="set-expander" type="button" aria-expanded="false" aria-controls="pwForm" aria-label="マスターパスワードを変更する">
-              <span class="exp-mark" aria-hidden="true"></span>変更する
+              <span class="exp-mark" aria-hidden="true"></span><span id="pwToggleText">変更する</span>
             </button>
             <form id="pwForm" class="set-form pw-form" hidden novalidate>
-              <div class="set-field">
+              <div id="pwCurrentRow" class="set-field">
                 <label for="pwCurrent">いまのパスワード</label>
                 <div class="field"><input id="pwCurrent" type="password" autocomplete="current-password"></div>
               </div>
@@ -244,8 +245,19 @@
               <ul class="setup-checks set-checks" aria-label="条件">
                 <li id="pwChkLen">10 文字以上</li><li id="pwChkLv">強度「普通」以上</li><li id="pwChkMatch">2 回とも同じ</li>
               </ul>
-              <p class="set-note">忘れると、だれにも復元できません。前に書き出した Akari バックアップは、書き出したときのパスワードで開きます。</p>
+              <p id="pwNote" class="set-note">忘れると、だれにも復元できません。前に書き出した Akari バックアップは、書き出したときのパスワードで開きます。</p>
               <div class="form-foot"><span id="pwErr" class="field-err" role="alert"></span><button id="pwSubmit" class="btn-primary btn-sm" type="submit"><span class="go-label">パスワードを変更</span><span class="spinner" aria-hidden="true"></span></button></div>
+            </form>
+            <button id="pwRemoveToggle" class="set-expander" type="button" aria-expanded="false" aria-controls="pwRemoveForm" aria-label="マスターパスワードを外す">
+              <span class="exp-mark" aria-hidden="true"></span>外す（ロックしない）
+            </button>
+            <form id="pwRemoveForm" class="set-form" hidden novalidate>
+              <p id="pwRemoveWarn" class="set-warn"></p>
+              <div class="set-field">
+                <label for="pwRemoveCurrent">いまのパスワード</label>
+                <div class="field"><input id="pwRemoveCurrent" type="password" aria-describedby="pwRemoveWarn" autocomplete="current-password"></div>
+              </div>
+              <div class="form-foot"><span id="pwRemoveErr" class="field-err" role="alert"></span><button id="pwRemoveCancel" class="btn-text" type="button">キャンセル</button><button id="pwRemoveSubmit" class="btn-primary btn-sm danger" type="submit"><span class="go-label">パスワードを外す</span><span class="spinner" aria-hidden="true"></span></button></div>
             </form>
           </div>
         </div>

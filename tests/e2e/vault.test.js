@@ -12,7 +12,7 @@ after(async () => ext && ext.close());
 
 test('setup → save → lock → unlock', async () => {
   let r = await send('vault/status');
-  assert.deepEqual(r, { ok: true, data: { initialized: false, locked: true } });
+  assert.deepEqual(r, { ok: true, data: { initialized: false, locked: true, passwordless: false } });
 
   r = await send('vault/setup', { masterPassword: MASTER });
   assert.equal(r.ok, true, JSON.stringify(r));

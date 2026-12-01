@@ -1,7 +1,7 @@
 import { register } from './router.js';
 import { AkariError } from '../shared/errors.js';
 import {
-  ERR, MSG, NEVER_LOCK, BACKUP_REMIND_DAYS, BACKUP_SNOOZE_DAYS, ATTACHMENT_LIMITS,
+  ERR, MSG, NEVER_LOCK, BACKUP_REMIND_DAYS, BACKUP_SNOOZE_DAYS, ATTACHMENT_LIMITS, DEFAULT_SETTINGS,
 } from '../shared/messages.js';
 import { DAY_MS } from '../shared/time.js';
 import { applyLanguage } from './locale.js';
@@ -14,7 +14,7 @@ import {
   setLoginPassword, setPendingPassword, pruneTrash, trashItems, restoreItems, purgeTrash, liveTrash,
   isAttachmentId, attachmentStorageKey, maxAttachmentB64Length, cleanAttachmentName, attachmentNameFits, pickBox, cleanMime, newAttachmentKey,
   encryptAttachment, decryptAttachment, attachmentsIn, attachmentIdsIn, attachmentBytesIn, MAX_BACKUP_CHARS, SETTING_RULES, cleanSettings,
-  backupVersionFor, APP_LIMITS, cleanApp, sameApp,
+  backupVersionFor, APP_LIMITS, cleanApp, sameApp, NO_PASSWORD, isPasswordless as isOpenRecord, createPasswordlessVault,
 } from '../lib/vault.js';
 import { toCsv } from '../lib/export/csv.js';
 import { toBitwardenJson } from '../lib/export/bitwarden.js';
@@ -82,9 +82,8 @@ export function createVaultService({
     let s = (await session.get(SESSION_KEY))[SESSION_KEY];
     let kept = false;
     if (!isObject(s) || typeof s.dek !== 'string') {
-      if ((await getSettings()).autoLockMinutes !== NEVER_LOCK) return null;
-      s = (await local.get(KEEP_KEY))[KEEP_KEY];
-      if (!isObject(s) || typeof s.dek !== 'string') return null;
+      if ((await getSettings()).autoLockMinutes === NEVER_LOCK) s = (await local.get(KEEP_KEY))[KEEP_KEY];
+      if (!isObject(s) || typeof s.dek !== 'string') return openWithoutPassword();
       kept = true;
     }
     const record = await loadRecord();
@@ -92,7 +91,7 @@ export function createVaultService({
     if (record) {
       try {
         const dek = await importDek(fromB64(s.dek));
-        c = { dek, data: await readVaultData(record, dek) };
+        c = { dek, data: await readVaultData(record, dek), passwordless: isOpenRecord(record) };
       } catch {
         c = null;
       }
@@ -100,12 +99,25 @@ export function createVaultService({
     if (generationAtStart !== sessionGeneration) return cache;
     if (!c) {
       await (kept ? local.remove(KEEP_KEY) : session.remove(SESSION_KEY));
-      return null;
+      return openWithoutPassword();
     }
     if (kept) await session.set({ [SESSION_KEY]: { dek: s.dek } });
     cache = c;
     sweepOncePerSession(false);
     return c;
+  }
+
+  // A vault without a master password never stays locked: whatever dropped the key, it opens again.
+  async function openWithoutPassword() {
+    const record = await loadRecord();
+    if (!isOpenRecord(record)) return null;
+    try {
+      const { dek, data } = await openVaultRecord(record, NO_PASSWORD);
+      await startSession(dek, data, true);
+    } catch {
+      return null;
+    }
+    return cache;
   }
 
   async function ensureUnlocked() {
@@ -165,7 +177,7 @@ export function createVaultService({
     if (generationAtStart !== sessionGeneration) await local.remove(KEEP_KEY);
   }
 
-  async function startSession(dek, data) {
+  async function startSession(dek, data, passwordless) {
     if (lockInProgress) await lockInProgress;
     const generationAtStart = sessionGeneration;
     await writeSessionDek(dek);
@@ -174,7 +186,7 @@ export function createVaultService({
       throw fail(ERR.LOCKED, 'Vault was locked');
     }
     sessionGeneration++;
-    cache = { dek, data };
+    cache = { dek, data, passwordless };
     sweepOncePerSession(true);
     consecutiveBadPasswords = 0;
     try {
@@ -315,33 +327,43 @@ export function createVaultService({
     for (const [key, value] of Object.entries(patch)) {
       if (!Object.hasOwn(SETTING_RULES, key) || !SETTING_RULES[key](value)) throw fail(ERR.INVALID, 'Invalid setting: ' + key);
     }
-    if (patch.autoLockMinutes === NEVER_LOCK && (await getSettings()).autoLockMinutes !== NEVER_LOCK) {
-      await ensureUnlocked();
-      if (!(await verifyMasterPassword(masterPassword))) throw fail(ERR.BAD_PASSWORD, 'Wrong master password');
-    }
-    return runSettings(async () => {
-      const current = await getSettings();
-      const next = { ...current, ...patch };
-      await local.set({ [SETTINGS_KEY]: next });
-      if (next.language !== current.language) applyLanguage(next.language);
-      if (next.autoLockMinutes !== current.autoLockMinutes) {
-        if (next.autoLockMinutes !== NEVER_LOCK) await local.remove(KEEP_KEY);
-        else if (cache) await keepIfNeverLock(cache.dek);
-        if (!(await isLocked())) await armAutoLock(true);
+    if (Object.hasOwn(patch, 'autoLockMinutes')) {
+      const open = isOpenRecord(await loadRecord());
+      if (open && patch.autoLockMinutes !== NEVER_LOCK) throw fail(ERR.INVALID, 'A vault without a master password does not lock');
+      if (!open && patch.autoLockMinutes === NEVER_LOCK && (await getSettings()).autoLockMinutes !== NEVER_LOCK) {
+        await ensureUnlocked();
+        if (!(await verifyMasterPassword(masterPassword))) throw fail(ERR.BAD_PASSWORD, 'Wrong master password');
       }
-      return next;
-    });
+    }
+    return runSettings(() => applySettings(patch));
   }
 
-  function setup(password) {
-    checkNewPassword(password);
+  async function applySettings(patch) {
+    const current = await getSettings();
+    const next = { ...current, ...patch };
+    await local.set({ [SETTINGS_KEY]: next });
+    if (next.language !== current.language) applyLanguage(next.language);
+    if (next.autoLockMinutes !== current.autoLockMinutes) {
+      if (next.autoLockMinutes !== NEVER_LOCK) await local.remove(KEEP_KEY);
+      else if (cache) await keepIfNeverLock(cache.dek);
+      if (!(await isLocked())) await armAutoLock(true);
+    }
+    return next;
+  }
+
+  function setup(password, withoutPassword) {
+    if (withoutPassword !== true) checkNewPassword(password);
     return runWrite(async () => {
       if (await loadRecord()) throw fail(ERR.ALREADY_INITIALIZED, 'Vault already exists');
       const data = defaultData(now());
-      const { record, dek } = await createVault(password, data, { iterations });
+      // Without a password the vault never locks; the setting goes first so the key is kept from the start.
+      if (withoutPassword === true) await runSettings(() => applySettings({ autoLockMinutes: NEVER_LOCK }));
+      const { record, dek } = withoutPassword === true
+        ? await createPasswordlessVault(data)
+        : await createVault(password, data, { iterations });
       await local.set({ [VAULT_KEY]: record });
       await local.set({ [BACKUP_KEY]: { lastAt: null, since: now(), snoozeUntil: null } });
-      await startSession(dek, data);
+      await startSession(dek, data, isOpenRecord(record));
       return {};
     });
   }
@@ -396,12 +418,32 @@ export function createVaultService({
     return runAuth(async () => {
       const record = await loadRecord();
       if (!record) throw fail(ERR.NOT_INITIALIZED, 'Vault not set up');
-      const { dek, data } = await verifyPassword(record, password);
-      await startSession(dek, data);
+      const open = isOpenRecord(record);
+      const { dek, data } = open ? await openVaultRecord(record, NO_PASSWORD) : await verifyPassword(record, password);
+      await startSession(dek, data, open);
       return {};
     });
   }
 
+  // Re-encrypts the vault under a new record (new salt and data key) and moves the session onto it.
+  function rekey(create) {
+    return runWrite(async () => {
+      const c = await ensureUnlocked();
+      const generationAtStart = sessionGeneration;
+      const { record: rotated, dek } = await create(c.data);
+      await local.set({ [VAULT_KEY]: rotated });
+      if (generationAtStart !== sessionGeneration) return;
+      await writeSessionDek(dek);
+      if (generationAtStart !== sessionGeneration) {
+        await session.remove(SESSION_KEY);
+        return;
+      }
+      cache = { dek, data: c.data, passwordless: isOpenRecord(rotated) };
+      await keepIfNeverLock(dek);
+    });
+  }
+
+  // With no master password yet, `current` is ignored and this sets one; the vault then locks after the default time.
   async function changePassword(current, next) {
     if (typeof current !== 'string') throw fail(ERR.INVALID, 'current must be a string');
     checkNewPassword(next);
@@ -409,30 +451,45 @@ export function createVaultService({
     return runAuth(async () => {
       const record = await loadRecord();
       if (!record) throw fail(ERR.NOT_INITIALIZED, 'Vault not set up');
+      const adding = isOpenRecord(record);
+      if (!adding) await verifyPassword(record, current);
+      await rekey((data) => createVault(next, data, { iterations }));
+      if (adding) {
+        // The password is already set; if this fails the vault just keeps "never lock", which the page shows.
+        try {
+          await runSettings(() => applySettings({ autoLockMinutes: DEFAULT_SETTINGS.autoLockMinutes }));
+        } catch { }
+      }
+      return { added: adding };
+    });
+  }
+
+  async function removePassword(current) {
+    if (typeof current !== 'string') throw fail(ERR.INVALID, 'current must be a string');
+    await ensureUnlocked();
+    return runAuth(async () => {
+      const record = await loadRecord();
+      if (!record) throw fail(ERR.NOT_INITIALIZED, 'Vault not set up');
+      if (isOpenRecord(record)) return {};
       await verifyPassword(record, current);
-      await runWrite(async () => {
-        const c = await ensureUnlocked();
-        const generationAtStart = sessionGeneration;
-        const { record: rotated, dek } = await createVault(next, c.data, { iterations });
-        await local.set({ [VAULT_KEY]: rotated });
-        if (generationAtStart !== sessionGeneration) return;
-        await writeSessionDek(dek);
-        if (generationAtStart !== sessionGeneration) {
-          await session.remove(SESSION_KEY);
-          return;
-        }
-        cache = { dek, data: c.data };
-        await keepIfNeverLock(dek);
-      });
+      // "Never lock" first: if the rest fails, the vault still has its password and simply stays open.
+      await runSettings(() => applySettings({ autoLockMinutes: NEVER_LOCK }));
+      await rekey((data) => createPasswordlessVault(data));
       return {};
     });
+  }
+
+  async function isPasswordlessVault() {
+    return isOpenRecord(await loadRecord());
   }
 
   function verifyMasterPassword(password) {
     if (typeof password !== 'string' || !password) return Promise.resolve(false);
     return runAuth(async () => {
       const record = await loadRecord();
-      if (!record) return false;
+      // Without a master password there is nothing to verify: the fixed public
+      // value must not pass as one (passkey user verification relies on this).
+      if (!record || isOpenRecord(record)) return false;
       try {
         await verifyPassword(record, password);
         return true;
@@ -450,6 +507,7 @@ export function createVaultService({
       items: c.data.items.map(sanitizeItem),
       trash: trashOut(c.data),
       defaultEmail: cleanEmail(c.data.defaultEmail),
+      passwordless: c.passwordless === true,
     };
   }
 
@@ -693,10 +751,17 @@ export function createVaultService({
     return { name: meta.name, mime: meta.mime, size: bytes.length, data: toB64(bytes) };
   }
 
-  async function exportVault() {
+  // `password` is only for a vault without a master password: its backup gets a password of its own,
+  // so the file is not readable by anyone who finds it.
+  async function exportVault(password) {
     await ensureUnlocked();
     const { record, boxes, version } = await runWrite(async () => {
       const c = await ensureUnlocked();
+      let record = await loadRecord();
+      if (isOpenRecord(record)) {
+        checkNewPassword(password);
+        record = (await createVault(password, c.data, { iterations })).record;
+      }
       const ids = attachmentsIn(c.data).map((a) => a.id).filter(isAttachmentId);
       const keys = ids.map(attachmentStorageKey);
       const stored = keys.length ? await local.get(keys) : {};
@@ -705,7 +770,7 @@ export function createVaultService({
         const box = stored[attachmentStorageKey(id)];
         if (isObject(box)) out[id] = pickBox(box);
       }
-      return { record: await loadRecord(), boxes: out, version: backupVersionFor(c.data) };
+      return { record, boxes: out, version: backupVersionFor(c.data) };
     });
     const json = exportBackup(record, now(), boxes, { version, settings: await getSettings() });
     return { json };
@@ -783,7 +848,7 @@ export function createVaultService({
   async function exportPlain(format, masterPassword) {
     if (format !== 'csv' && format !== 'bitwarden') throw fail(ERR.INVALID, 'Unknown export format');
     await ensureUnlocked();
-    if (!(await verifyMasterPassword(masterPassword))) throw fail(ERR.BAD_PASSWORD, 'Wrong master password');
+    if (!(await isPasswordlessVault()) && !(await verifyMasterPassword(masterPassword))) throw fail(ERR.BAD_PASSWORD, 'Wrong master password');
     const { data } = await ensureUnlocked();
     const d = new Date(now());
     const ymd = String(d.getFullYear()) + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
@@ -793,13 +858,14 @@ export function createVaultService({
   }
 
   async function status() {
-    const initialized = !!(await loadRecord());
-    return { initialized, locked: initialized ? await isLocked() : true };
+    const record = await loadRecord();
+    const initialized = !!record;
+    return { initialized, locked: initialized ? await isLocked() : true, passwordless: isOpenRecord(record) };
   }
 
   const table = {
     [MSG.VAULT_STATUS]: () => status(),
-    [MSG.VAULT_SETUP]: (m) => setup(m.masterPassword),
+    [MSG.VAULT_SETUP]: (m) => setup(m.masterPassword, m.passwordless),
     [MSG.VAULT_UNLOCK]: (m) => unlock(m.masterPassword),
     [MSG.VAULT_LOCK]: async () => { await lock(); return {}; },
     [MSG.VAULT_GET_ALL]: () => getAll(),
@@ -815,7 +881,8 @@ export function createVaultService({
     [MSG.VAULT_GET_ATTACHMENT]: (m) => getAttachment(m.itemId, m.attachmentId),
     [MSG.VAULT_PENDING_PASSWORD]: (m) => pendingPassword(m.id, m.action, m.password),
     [MSG.VAULT_CHANGE_PASSWORD]: (m) => changePassword(m.current, m.next),
-    [MSG.VAULT_EXPORT]: () => exportVault(),
+    [MSG.VAULT_REMOVE_PASSWORD]: (m) => removePassword(m.current),
+    [MSG.VAULT_EXPORT]: (m) => exportVault(m.password),
     [MSG.VAULT_IMPORT]: (m) => importVault(m.json, m.masterPassword),
     [MSG.VAULT_IMPORT_ITEMS]: (m) => importItems(m.items, m.vault),
     [MSG.VAULT_EXPORT_PLAIN]: (m) => exportPlain(m.format, m.masterPassword),
@@ -833,7 +900,7 @@ export function createVaultService({
   const ACTIVE = new Set([
     MSG.VAULT_GET_ALL, MSG.VAULT_SAVE_ITEM, MSG.VAULT_DELETE_ITEM, MSG.VAULT_DELETE_ITEMS, MSG.VAULT_RESTORE_ITEMS, MSG.VAULT_PURGE_ITEMS,
     MSG.VAULT_DELETE_PASSKEY, MSG.VAULT_LINK_APP, MSG.VAULT_UNLINK_APP, MSG.VAULT_PENDING_PASSWORD, MSG.VAULT_ADD_ATTACHMENT,
-    MSG.VAULT_CHANGE_PASSWORD, MSG.VAULT_EXPORT, MSG.VAULT_IMPORT, MSG.VAULT_IMPORT_ITEMS, MSG.VAULT_EXPORT_PLAIN,
+    MSG.VAULT_CHANGE_PASSWORD, MSG.VAULT_REMOVE_PASSWORD, MSG.VAULT_EXPORT, MSG.VAULT_IMPORT, MSG.VAULT_IMPORT_ITEMS, MSG.VAULT_EXPORT_PLAIN,
     MSG.VAULT_CREATE_VAULT, MSG.VAULT_UPDATE_VAULT, MSG.VAULT_DELETE_VAULT, MSG.VAULT_SET_DEFAULT_EMAIL, MSG.SETTINGS_SET, MSG.ACTIVITY_PING,
     MSG.BACKUP_SNOOZE, MSG.BACKUP_RECORD,
   ]);
@@ -859,7 +926,7 @@ export function createVaultService({
 
   return {
     isLocked, readData, mutateData, onUnlocked, onChanged, getSettings, touchActivity, sanitizeItem, makeItem,
-    verifyMasterPassword, lock, install, handlers,
+    verifyMasterPassword, isPasswordless: isPasswordlessVault, lock, install, handlers,
   };
 }
 
@@ -885,6 +952,7 @@ export function onUnlocked(cb) { return svc().onUnlocked(cb); }
 export function onChanged(cb) { return svc().onChanged(cb); }
 export async function getSettings() { return svc().getSettings(); }
 export async function verifyMasterPassword(password) { return svc().verifyMasterPassword(password); }
+export async function isPasswordless() { return svc().isPasswordless(); }
 export async function touchActivity() { if (live) await live.touchActivity(); }
 export function makeItem(partial) { return makeItemAt(partial, Date.now()); }
 export { sanitizeItem };

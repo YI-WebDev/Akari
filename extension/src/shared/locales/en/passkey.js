@@ -82,4 +82,5 @@ export default {
   'ファイルが大きすぎます（展開後 64 MB まで）': 'The file is too large (64 MB max after decompression)',
   'このファイルの暗号化方式には対応していません': "This file's encryption method is not supported",
   'パスフレーズが違うか、ファイルが壊れています': 'Wrong passphrase, or the file is damaged',
+  'このサイトは本人確認を求めています。Akari にマスターパスワードを設定すると使えます': 'This site requires you to verify yourself. Set a master password in Akari to use it here',
 };

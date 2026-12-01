@@ -14,6 +14,7 @@ export const MSG = Object.freeze({
   VAULT_UNLINK_APP: 'vault/unlinkApp',
   VAULT_PENDING_PASSWORD: 'vault/pendingPassword',
   VAULT_CHANGE_PASSWORD: 'vault/changePassword',
+  VAULT_REMOVE_PASSWORD: 'vault/removePassword',
   VAULT_EXPORT: 'vault/export',
   VAULT_IMPORT: 'vault/import',
   VAULT_IMPORT_ITEMS: 'vault/importItems',

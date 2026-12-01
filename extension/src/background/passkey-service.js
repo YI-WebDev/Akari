@@ -209,12 +209,18 @@ export function createPasskeyService({ chrome, vault }) {
     return entry;
   }
 
+  // The page card counts the unlocked vault as the user's verification. A vault without a master password
+  // proves nothing, so it never sets the UV flag, and a site that requires it goes to the window, which says why.
+  const passwordless = async () => (await vault.isPasswordless?.()) === true;
+  const cardCannotVerify = async (req) => req.userVerification === 'required' && await passwordless();
+  const cardVerifiedAt = async () => (await passwordless() ? null : Date.now());
+
   async function handleCreate(msg, sender) {
     const origin = callerOrigin(sender);
     const req = { ...parseCreate(msg.options, origin), origin };
     if (msg.mediation === 'conditional') throw fail(ERR.FALLBACK, 'mediation not supported');
     const data = await readIfUnlocked();
-    if (data) {
+    if (data && !(await cardCannotVerify(req))) {
       touch();
       return { inline: createInfo(data, req) };
     }
@@ -229,6 +235,10 @@ export function createPasskeyService({ chrome, vault }) {
     if (data) {
       const found = passkeysFor(data, req.rpId, req.allow);
       if (!found.length) throw fail(ERR.FALLBACK, 'no passkey for this site');
+      if (await cardCannotVerify(req)) {
+        if (msg.mediation === 'conditional') throw fail(ERR.FALLBACK, 'needs user verification');
+        return { credential: await startRequest('get', sender, msg, req) };
+      }
       touch();
       return { inline: { rpId: req.rpId, candidates: candidatesOf(data, found) } };
     }
@@ -242,8 +252,9 @@ export function createPasskeyService({ chrome, vault }) {
     if (await vault.isLocked()) throw fail(ERR.LOCKED, 'unlock first');
     const data = await vault.readData();
     if (hasExcludedPasskey(data, req)) throw fail(ERR.INVALID_STATE, 'already saved');
+    if (await cardCannotVerify(req)) throw fail(ERR.UV_REQUIRED, 'no master password to verify with');
     touch();
-    return { credential: await approveCreate({ req, verifiedAt: Date.now() }, msg.vault) };
+    return { credential: await approveCreate({ req, verifiedAt: await cardVerifiedAt() }, msg.vault) };
   }
 
   async function handleAssert(msg, sender) {
@@ -251,8 +262,9 @@ export function createPasskeyService({ chrome, vault }) {
     const req = { ...parseGet(msg.options, origin), origin };
     if (typeof msg.credentialId !== 'string' || !msg.credentialId) throw fail(ERR.INVALID, 'credentialId required');
     if (await vault.isLocked()) throw fail(ERR.LOCKED, 'unlock first');
+    if (await cardCannotVerify(req)) throw fail(ERR.UV_REQUIRED, 'no master password to verify with');
     touch();
-    return { credential: await approveGet({ req, verifiedAt: Date.now() }, msg.credentialId) };
+    return { credential: await approveGet({ req, verifiedAt: await cardVerifiedAt() }, msg.credentialId) };
   }
 
   function handleCancel(msg, sender) {
@@ -275,6 +287,7 @@ export function createPasskeyService({ chrome, vault }) {
       user: entry.kind === 'create' ? { name: req.user.name, displayName: req.user.displayName } : null,
       uv: req.userVerification,
       verified: entry.verifiedAt != null,
+      passwordless: await passwordless(),
     };
     const data = await readIfUnlocked();
     if (!data) return { ...base, locked: true, candidates: [], vaults: [], excluded: false, defaultVault: null };

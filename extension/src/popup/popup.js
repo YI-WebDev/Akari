@@ -6,7 +6,7 @@ import { useLanguage } from '../shared/locale.js';
 import {
   S, on, emit, call, errText, saveUi, setItems, replaceItem, removeItems, addItems, clearSecrets, itemById, visibleItems, ensureSel,
   liveToken, live, setPhase, endEpoch, setSettings, setVaults, setDefaultEmail, setVaultFilter, setListView, setSort, setSearch,
-  setSiteQuery, setAutofill, setSel, setTrash, vaultById, defaultVaults,
+  setSiteQuery, setAutofill, setSel, setTrash, vaultById, defaultVaults, setPasswordless,
 } from './state.js';
 import { clear } from './views/dom.js';
 import { siteOf } from './views/format.js';
@@ -58,6 +58,7 @@ async function loadData(onDecrypted) {
 }
 
 function applyData(data) {
+  showPasswordless(data?.passwordless === true);
   setVaults(data?.vaults);
   setDefaultEmail(data?.defaultEmail);
   setItems(data?.items || []);
@@ -65,6 +66,11 @@ function applyData(data) {
   if (!itemById(S.sel)) setSel(null);
   ensureSel();
   return S.items.length;
+}
+
+function showPasswordless(on) {
+  setPasswordless(on);
+  $('lockBtn').hidden = on;
 }
 
 const withTimeout = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
@@ -153,7 +159,7 @@ async function lockService() {
 }
 
 async function lockNow({ remote = false } = {}) {
-  if (S.phase !== 'main') return;
+  if (S.phase !== 'main' || (S.passwordless && !remote)) return;
   endEpoch();
   app.dataset.phase = 'locked';
   clearInterval(statusTimer);
@@ -334,6 +340,7 @@ function wire() {
   document.addEventListener('keydown', () => ping(), { passive: true });
 
   on('locked', () => lockNow({ remote: true }));
+  on('passwordlessChanged', showPasswordless);
   on('select', (id) => select(id));
   on('pick', (id, opts) => pick(id, opts));
   on('picked', () => { if (S.picking) { resetPicker(); renderPicker(); } });
@@ -450,6 +457,7 @@ async function boot() {
   globalThis.__akariTheme?.apply(S.settings?.theme);
   wire();
   const { s: status, e: statusErr } = await statusP;
+  showPasswordless(status?.passwordless === true);
   if (statusErr) {
     showGate('lock', { instant: true });
     $('lockStatus').textContent = t('Akari のサービスに接続できませんでした');
