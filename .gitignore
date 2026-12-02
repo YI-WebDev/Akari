@@ -9,6 +9,7 @@ playwright-report/
 *.crx
 *.pem
 *.zip
+dist/
 
 .omc/
 **/.claude/settings.local.json
