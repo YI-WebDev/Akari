@@ -66,6 +66,7 @@ npm test                            # 単体テスト
 npm run e2e                         # インストール済みの Chrome で E2E
 node tests/ui/extension-smoke.mjs   # ポップアップを実際のサービスワーカーにつないで操作
 node tests/ui/screenshot.mjs        # 画面のスクリーンショット（tests/ui/screenshots/）
+npm run zip                         # Chrome Web Store 用の dist/akari-<version>.zip（名前・説明文の文字数も確認）
 ```
 
 ## ライセンス
