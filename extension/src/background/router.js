@@ -35,7 +35,9 @@ export function installRouter() {
         (err) => {
           const code = err instanceof AkariError ? err.code : ERR.INTERNAL;
           if (code === ERR.INTERNAL) console.error('[akari]', msg.type, err);
-          sendResponse({ ok: false, error: { code, message: String(err?.message || err) } });
+          const error = { code, message: String(err?.message || err) };
+          if (err instanceof AkariError && err.details) error.details = { ...err.details };
+          sendResponse({ ok: false, error });
         },
       );
     return true;

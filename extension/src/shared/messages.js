@@ -82,6 +82,8 @@ export const ERR = Object.freeze({
   SECURITY: 'SECURITY',
   UV_REQUIRED: 'UV_REQUIRED',
   QUOTA: 'QUOTA',
+  // The item changed since the caller read it (saveItem with expectedUpdatedAt). Added in 1.1; older callers never see it.
+  CONFLICT: 'CONFLICT',
 });
 
 export const ATTACHMENT_LIMITS = Object.freeze({

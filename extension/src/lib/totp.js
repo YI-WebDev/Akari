@@ -6,15 +6,21 @@ const DEFAULT_DIGITS = 6;
 const DEFAULT_PERIOD = 30;
 const MAX_PERIOD = 300;
 const MIN_SECRET_CHARS = 8;
+export const MAX_SECRET_CHARS = 1024;
 const CHAR_COUNTS_THAT_LEAVE_PARTIAL_BYTE = [1, 3, 6];
 
 export function normalizeSecret(str) {
   return String(str ?? '').replace(/[\s　=-]+/g, '').toUpperCase();
 }
 
+/**
+ * The one rule for a TOTP secret, used by every entry point (editor, extra fields, importers, storage):
+ * Base32, 8 to 1024 characters, and a length that decodes to whole bytes.
+ * @param {unknown} str
+ */
 export function isValidSecret(str) {
   const s = normalizeSecret(str);
-  if (s.length < MIN_SECRET_CHARS || /[^A-Z2-7]/.test(s)) return false;
+  if (s.length < MIN_SECRET_CHARS || s.length > MAX_SECRET_CHARS || /[^A-Z2-7]/.test(s)) return false;
   return !CHAR_COUNTS_THAT_LEAVE_PARTIAL_BYTE.includes(s.length % 8);
 }
 

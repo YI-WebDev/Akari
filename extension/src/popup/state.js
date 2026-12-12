@@ -39,10 +39,10 @@ try {
   if (typeof saved.vault === 'string') S.vault = saved.vault;
   if (typeof saved.type === 'string' && typeOf(saved.type)) S.type = saved.type;
   if (S.type !== 'all') S.filter = 'all';
-} catch { }
+} catch { /* localStorage/sessionStorage may be unavailable (blocked, quota); the UI preference is optional */ }
 
 export function saveUi() {
-  try { localStorage.setItem(UI_KEY, JSON.stringify({ filter: S.filter, sort: S.sort, vault: S.vault, type: S.type })); } catch { }
+  try { localStorage.setItem(UI_KEY, JSON.stringify({ filter: S.filter, sort: S.sort, vault: S.vault, type: S.type })); } catch { /* localStorage/sessionStorage may be unavailable (blocked, quota); the UI preference is optional */ }
 }
 
 export function setPhase(phase) {
@@ -172,7 +172,13 @@ export async function call(type, payload) {
   }
 }
 
+/** True when the stored data was written by a newer Akari: retrying or retyping cannot help. */
+export const isNewerData = (e) => e?.details?.newer === true || e?.newer === true;
+
+export const newerDataText = () => t('err.newer', null, 'この保管庫は新しいバージョンの Akari で保存されています。Akari を更新してください');
+
 export function errText(e) {
+  if (isNewerData(e)) return newerDataText();
   switch (e?.code) {
     case ERR.BAD_PASSWORD: return t('パスワードが違います');
     case ERR.LOCKED: return t('ロックされています');
@@ -180,6 +186,8 @@ export function errText(e) {
     case ERR.INVALID: return t('入力内容を確認してください');
     case ERR.DOMAIN_MISMATCH: return t('このサイトのアイテムではありません');
     case ERR.NOT_EMPTY: return t('保管庫の中身が変わりました。もう一度選んでください');
+    case ERR.INVALID_STATE: return t('err.reopen', null, '保管庫が別の場所で変わりました。もう一度ロックを解除してください');
+    case ERR.CONFLICT: return t('err.conflict', null, 'このアイテムは別の画面で変更されました。開き直してから編集してください');
     case ERR.QUOTA: return t('err.quota', null, '添付の上限を超えます（1 ファイル 5 MB · 10 ファイル · 全体 32 MB）');
     default: return t('エラーが発生しました');
   }

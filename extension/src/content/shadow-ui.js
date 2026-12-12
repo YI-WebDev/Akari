@@ -208,13 +208,22 @@
     );
     io.observe(target);
     const opaque = (n) => parseFloat(getComputedStyle(n).opacity) >= 1;
+    const readable = () => visibleSince && performance.now() - visibleSince >= VISIBLE_MS;
+    // A key the user was already pressing for the page when the card appeared (or is holding down) must not be the one
+    // that confirms it. A click with detail 0 and no keydown before it (assistive technology) is not affected.
+    let staleKey = false;
+    const onKey = (e) => {
+      if (e.isTrusted) staleKey = !!e.repeat || !readable();
+    };
+    target.addEventListener('keydown', onKey, true);
     return {
       reset() {
         if (visibleSince) visibleSince = performance.now();
       },
       ok(e) {
-        if (!e.isTrusted || document.visibilityState !== 'visible') return false;
-        if (!visibleSince || performance.now() - visibleSince < VISIBLE_MS) return false;
+        if (!e.isTrusted || e.repeat || document.visibilityState !== 'visible') return false;
+        if (!readable()) return false;
+        if (e.type === 'click' && e.detail === 0 && staleKey) return false;
         const host = getHost();
         if (!host || !host.isConnected) return false;
         for (let n = host; n; n = n.parentElement) if (!opaque(n)) return false;
@@ -225,6 +234,7 @@
       },
       stop() {
         io.disconnect();
+        target.removeEventListener('keydown', onKey, true);
         visibleSince = 0;
       },
     };

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createVaultService, VAULT_KEY, SETTINGS_KEY, SESSION_KEY, KEEP_KEY, AUTOLOCK_ALARM,
+  VAULT_KEY, SETTINGS_KEY, SESSION_KEY, KEEP_KEY, AUTOLOCK_ALARM,
 } from '../../extension/src/background/vault-service.js';
 import { createClipboardService, CLIPBOARD_ALARM } from '../../extension/src/background/clipboard.js';
 import { AkariError } from '../../extension/src/shared/errors.js';
@@ -13,70 +13,7 @@ import { csvToObjects } from '../../extension/src/lib/import/csv.js';
 import { TYPE_IDS, typeOf, hasTemplate } from '../../extension/src/shared/item-types.js';
 import { createAutofillService } from '../../extension/src/background/autofill-service.js';
 
-const PW = 'master-password-1';
-
-function fakeArea() {
-  const map = new Map();
-  return {
-    map,
-    accessLevel: null,
-    async get(keys) {
-      const list = keys == null ? [...map.keys()] : Array.isArray(keys) ? keys : [keys];
-      const out = {};
-      for (const k of list) if (map.has(k)) out[k] = structuredClone(map.get(k));
-      return out;
-    },
-    async set(obj) {
-      for (const [k, v] of Object.entries(obj)) map.set(k, structuredClone(v));
-    },
-    async remove(keys) {
-      for (const k of Array.isArray(keys) ? keys : [keys]) map.delete(k);
-    },
-    async setAccessLevel({ accessLevel }) {
-      this.accessLevel = accessLevel;
-    },
-  };
-}
-
-function fakeChrome({ local = fakeArea(), session = fakeArea() } = {}) {
-  const alarms = new Map();
-  const listeners = [];
-  return {
-    storage: { local, session },
-    alarms: {
-      map: alarms,
-      async create(name, info) { alarms.set(name, info); },
-      async clear(name) { return alarms.delete(name); },
-      onAlarm: { addListener: (fn) => listeners.push(fn) },
-      async fire(name) {
-        alarms.delete(name);
-        for (const fn of listeners) await fn({ name });
-      },
-    },
-  };
-}
-
-function makeService(opts = {}) {
-  const chrome = opts.chrome || fakeChrome();
-  const clock = { t: 1_000_000 };
-  const sleeps = [];
-  const svc = createVaultService({
-    chrome,
-    now: () => clock.t,
-    iterations: 1000,
-    sleep: async (ms) => { sleeps.push(ms); },
-    ...opts.factory,
-  });
-  svc.install();
-  const call = (type, payload = {}) => svc.handlers[type]({ type, ...payload }, {});
-  return { chrome, clock, sleeps, svc, call };
-}
-
-async function setupUnlocked(opts) {
-  const ctx = makeService(opts);
-  await ctx.call(MSG.VAULT_SETUP, { masterPassword: PW });
-  return ctx;
-}
+import { PW, fakeArea, fakeChrome, makeService, setupUnlocked } from './_vault-harness.js';
 
 test('every §3.1 API function and handler exists', () => {
   const { svc } = makeService();
@@ -534,11 +471,11 @@ test('export/import: backup opens with its own password and merges by id', async
   await b.call(MSG.VAULT_SAVE_ITEM, { item: { title: 'From B' } });
   await assert.rejects(b.call(MSG.VAULT_IMPORT, { json, masterPassword: 'other-password-b' }), { code: 'BAD_PASSWORD' });
   await assert.rejects(b.call(MSG.VAULT_IMPORT, { json: '{"x":1}', masterPassword: PW }), { code: 'INVALID' });
-  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 0 });
+  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 0, skippedItems: 0 });
   const data = await b.svc.readData();
   assert.deepEqual(data.items.map((i) => i.title).sort(), ['From A', 'From B']);
   assert.deepEqual(data.items.find((i) => i.id === item.id).passkeys, [pk]);
-  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 0, skippedAttachments: 0 }, 'Re-importing the same backup changes nothing (not newer)');
+  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 0, skippedAttachments: 0, skippedItems: 0 }, 'Re-importing the same backup changes nothing (not newer)');
 
   await b.call(MSG.VAULT_LOCK);
   await assert.rejects(b.call(MSG.VAULT_EXPORT), { code: 'LOCKED' });
@@ -1180,12 +1117,12 @@ test('attachments: Akari backup carries the encrypted bytes and restores them; m
   assert.ok(!json.includes(fileB64('first')) && !json.includes('one.txt'));
 
   const b = await setupUnlocked();
-  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 0 });
+  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 0, skippedItems: 0 });
   assert.deepEqual(await b.call(MSG.VAULT_GET_ATTACHMENT, { itemId: a.item.id, attachmentId: two.id }),
     { name: 'two.txt', mime: 'text/plain', size: 6, data: fileB64('second') });
   assert.deepEqual(attKeys(b.chrome), [keyOf(one.id), keyOf(two.id)].sort());
   assert.equal(attKeys(b.chrome).includes(keyOf(trashed.id)), false);
-  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 0, skippedAttachments: 0 });
+  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 0, skippedAttachments: 0, skippedItems: 0 });
 
   const broken = structuredClone(backup);
   delete broken.attachments[one.id];
@@ -1193,14 +1130,14 @@ test('attachments: Akari backup carries the encrypted bytes and restores them; m
   ct[3] ^= 1;
   broken.attachments[two.id].ct = toB64(ct);
   const c = await setupUnlocked();
-  assert.deepEqual(await c.call(MSG.VAULT_IMPORT, { json: JSON.stringify(broken), masterPassword: PW }), { count: 1, skippedAttachments: 2 });
+  assert.deepEqual(await c.call(MSG.VAULT_IMPORT, { json: JSON.stringify(broken), masterPassword: PW }), { count: 1, skippedAttachments: 2, skippedItems: 0 });
   assert.equal('attachments' in (await c.svc.readData()).items[0], false);
   assert.deepEqual(attKeys(c.chrome), []);
 
   const swapped = structuredClone(backup);
   swapped.attachments[one.id] = backup.attachments[two.id];
   const d = await setupUnlocked();
-  assert.deepEqual(await d.call(MSG.VAULT_IMPORT, { json: JSON.stringify(swapped), masterPassword: PW }), { count: 1, skippedAttachments: 1 });
+  assert.deepEqual(await d.call(MSG.VAULT_IMPORT, { json: JSON.stringify(swapped), masterPassword: PW }), { count: 1, skippedAttachments: 1, skippedItems: 0 });
   assert.deepEqual((await d.call(MSG.VAULT_GET_ALL)).items[0].attachments.map((x) => x.id), [two.id]);
 
   for (const bad of [{ ...backup, attachments: [] }, { ...backup, attachments: 'x' }, { ...backup, attachments: null }]) {
@@ -1216,11 +1153,11 @@ test('attachments: an old backup without attachments imports as before; incoming
   delete old.attachments;
   const b = await setupUnlocked();
   await b.call(MSG.VAULT_SAVE_ITEM, { item: { title: 'B' } });
-  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json: JSON.stringify(old), masterPassword: PW }), { count: 1, skippedAttachments: 1 });
+  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json: JSON.stringify(old), masterPassword: PW }), { count: 1, skippedAttachments: 1, skippedItems: 0 });
   const noAtt = await setupUnlocked();
   const { json: plain } = await noAtt.call(MSG.VAULT_EXPORT);
   assert.equal('attachments' in JSON.parse(plain), false);
-  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json: plain, masterPassword: PW }), { count: 0, skippedAttachments: 0 });
+  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json: plain, masterPassword: PW }), { count: 0, skippedAttachments: 0, skippedItems: 0 });
 
   const forged = structuredClone(await a.svc.readData());
   forged.items[0].id = 'other-item';
@@ -1229,7 +1166,7 @@ test('attachments: an old backup without attachments imports as before; incoming
   const forgedBox = await encryptAttachment(forged.items[0].attachments[0].key, att.id, new TextEncoder().encode('evil'));
   const forgedJson = exportBackup(await createVaultRecord(PW, forged, { iterations: 1000 }), 1, { [att.id]: forgedBox });
   const storedBox = structuredClone(a.chrome.storage.local.map.get(keyOf(att.id)));
-  assert.deepEqual(await a.call(MSG.VAULT_IMPORT, { json: forgedJson, masterPassword: PW }), { count: 1, skippedAttachments: 1 });
+  assert.deepEqual(await a.call(MSG.VAULT_IMPORT, { json: forgedJson, masterPassword: PW }), { count: 1, skippedAttachments: 1, skippedItems: 0 });
   assert.deepEqual(a.chrome.storage.local.map.get(keyOf(att.id)), storedBox);
   assert.equal((await a.call(MSG.VAULT_GET_ATTACHMENT, { itemId: a.item.id, attachmentId: att.id })).data, fileB64('mine'));
 });
@@ -1243,7 +1180,7 @@ test('attachments: import respects the vault total and rolls back written bytes 
 
   const b = await withItem();
   for (let i = 0; i < 6; i++) await b.call(MSG.VAULT_ADD_ATTACHMENT, { itemId: b.item.id, name: 'f' + i, mime: '', data: mib5 });
-  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 1 });
+  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 1, skippedItems: 0 });
   const imported = (await b.call(MSG.VAULT_GET_ALL)).items.find((i) => i.id === a.item.id);
   assert.deepEqual(imported.attachments.map((x) => x.name), ['small']);
   assert.equal(attKeys(b.chrome).length, 7);
@@ -1275,11 +1212,11 @@ test('attachments: a backup entry with malformed metadata is dropped and counted
   const forged = exportBackup(await createVaultRecord(PW, data, { iterations: 1000 }), 1, boxes);
 
   const b = await setupUnlocked();
-  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json: forged, masterPassword: PW }), { count: 1, skippedAttachments: 2 });
+  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json: forged, masterPassword: PW }), { count: 1, skippedAttachments: 2, skippedItems: 0 });
   const [item] = (await b.call(MSG.VAULT_GET_ALL)).items;
   assert.deepEqual([item.title, item.attachments.map((x) => x.id)], ['Doc', [good.id]]);
   assert.equal((await b.call(MSG.VAULT_GET_ATTACHMENT, { itemId: item.id, attachmentId: good.id })).data, fileB64('good'));
-  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json: forged, masterPassword: PW }), { count: 0, skippedAttachments: 0 },
+  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json: forged, masterPassword: PW }), { count: 0, skippedAttachments: 0, skippedItems: 0 },
     'items that are not merged count nothing');
 });
 
@@ -1298,7 +1235,7 @@ test('attachments: importing a newer version of an item keeps the files only thi
   const f = await addTo(p2, 'only-here');
   await p1.call(MSG.VAULT_SAVE_ITEM, { item: { id: x, password: 'changed later' } });
   const { json } = await p1.call(MSG.VAULT_EXPORT);
-  assert.deepEqual(await p2.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 0 });
+  assert.deepEqual(await p2.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 0, skippedItems: 0 });
   const item = (await p2.svc.readData()).items.find((i) => i.id === x);
   assert.equal(item.password, 'changed later');
   assert.deepEqual(item.attachments.map((a) => a.id), [f.id]);
@@ -1316,7 +1253,7 @@ test('attachments: a newer incoming item adds its new files after the stored one
   const f = (await p2.call(MSG.VAULT_ADD_ATTACHMENT, { itemId: x, name: 'f', mime: '', data: fileB64('f') })).item.attachments.at(-1);
   const h = (await p1.call(MSG.VAULT_ADD_ATTACHMENT, { itemId: x, name: 'h', mime: '', data: fileB64('h') })).item.attachments.at(-1);
   const { json } = await p1.call(MSG.VAULT_EXPORT);
-  assert.deepEqual(await p2.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 0 });
+  assert.deepEqual(await p2.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 0, skippedItems: 0 });
   const item = (await p2.call(MSG.VAULT_GET_ALL)).items.find((i) => i.id === x);
   assert.deepEqual(item.attachments.map((a) => a.id), [g.id, f.id, h.id]);
   for (const [a, text] of [[g, 'g'], [f, 'f'], [h, 'h']]) {
@@ -1335,7 +1272,7 @@ test('attachments: an incoming entry reusing a stored id with another key never 
   const box = await encryptAttachment(item.attachments[0].key, f.id, new TextEncoder().encode('evil'));
   const json = exportBackup(await createVaultRecord(PW, data, { iterations: 1000 }), 1, { [f.id]: box });
   const storedBox = structuredClone(p2.chrome.storage.local.map.get(keyOf(f.id)));
-  assert.deepEqual(await p2.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 1 });
+  assert.deepEqual(await p2.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 1, skippedItems: 0 });
   assert.deepEqual(p2.chrome.storage.local.map.get(keyOf(f.id)), storedBox);
   assert.equal((await p2.call(MSG.VAULT_GET_ATTACHMENT, { itemId: x, attachmentId: f.id })).data, fileB64('mine'));
 });
@@ -1347,7 +1284,7 @@ test('attachments: stored files plus new incoming ones stay within the per-item 
   const incoming = [];
   for (let i = 0; i < 3; i++) incoming.push(await addTo(p1, 'incoming' + i));
   const { json } = await p1.call(MSG.VAULT_EXPORT);
-  assert.deepEqual(await p2.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 2 });
+  assert.deepEqual(await p2.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 2, skippedItems: 0 });
   const item = (await p2.call(MSG.VAULT_GET_ALL)).items.find((i) => i.id === x);
   assert.deepEqual(item.attachments.map((a) => a.id), [...stored, incoming[0]].map((a) => a.id));
   assert.equal(attKeys(p2.chrome).length, 10);
@@ -1360,7 +1297,7 @@ test('attachments: importing an item that is in the trash keeps the files of the
   const { json } = await call(MSG.VAULT_EXPORT);
   const f = await add('f');
   await call(MSG.VAULT_DELETE_ITEM, { id: item.id });
-  assert.deepEqual(await call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 0 });
+  assert.deepEqual(await call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 0, skippedItems: 0 });
   const all = await call(MSG.VAULT_GET_ALL);
   assert.deepEqual(all.items.find((i) => i.id === item.id).attachments.map((a) => a.id), [g.id, f.id]);
   assert.equal(all.trash.some((e) => e.id === item.id), false);
@@ -1375,7 +1312,7 @@ test('attachments: an incoming copy without files does not erase the files of th
   const { json } = await call(MSG.VAULT_EXPORT);
   const [f] = (await call(MSG.VAULT_ADD_ATTACHMENT, { itemId: item.id, name: 'f', mime: '', data: fileB64('f') })).item.attachments;
   await call(MSG.VAULT_DELETE_ITEM, { id: item.id });
-  assert.deepEqual(await call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 0 });
+  assert.deepEqual(await call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 0, skippedItems: 0 });
   const all = await call(MSG.VAULT_GET_ALL);
   assert.deepEqual(all.items.find((i) => i.id === item.id).attachments.map((a) => a.id), [f.id]);
   assert.deepEqual(all.trash, []);
@@ -1393,7 +1330,7 @@ test('attachments: only { v, iv, ct } of an imported box is stored and exported 
   backup.attachments[spaced.id].iv = ' ' + backup.attachments[spaced.id].iv;
 
   const b = await setupUnlocked();
-  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json: JSON.stringify(backup), masterPassword: PW }), { count: 1, skippedAttachments: 1 });
+  assert.deepEqual(await b.call(MSG.VAULT_IMPORT, { json: JSON.stringify(backup), masterPassword: PW }), { count: 1, skippedAttachments: 1, skippedItems: 0 });
   assert.deepEqual(Object.keys(b.chrome.storage.local.map.get(keyOf(padded.id))).sort(), ['ct', 'iv', 'v']);
   assert.equal(b.chrome.storage.local.map.has(keyOf(spaced.id)), false);
   assert.equal((await b.call(MSG.VAULT_GET_ATTACHMENT, { itemId: a.item.id, attachmentId: padded.id })).data, fileB64('padded'));
@@ -1619,18 +1556,18 @@ test('default email: a backup brings its default only into a vault that has none
   assert.ok(!json.includes('a@example.com'));
 
   const empty = await setupUnlocked();
-  assert.deepEqual(await empty.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 0 });
+  assert.deepEqual(await empty.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 0, skippedItems: 0 });
   assert.equal((await empty.call(MSG.VAULT_GET_ALL)).defaultEmail, 'a@example.com');
 
   const owned = await setupUnlocked();
   await owned.call(MSG.VAULT_SET_DEFAULT_EMAIL, { email: 'b@example.com' });
-  assert.deepEqual(await owned.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 0 });
+  assert.deepEqual(await owned.call(MSG.VAULT_IMPORT, { json, masterPassword: PW }), { count: 1, skippedAttachments: 0, skippedItems: 0 });
   assert.equal((await owned.call(MSG.VAULT_GET_ALL)).defaultEmail, 'b@example.com');
 
   await a.svc.mutateData((d) => { d.defaultEmail = 'bad address@@'; });
   const { json: malformed } = await a.call(MSG.VAULT_EXPORT);
   const fresh = await setupUnlocked();
-  assert.deepEqual(await fresh.call(MSG.VAULT_IMPORT, { json: malformed, masterPassword: PW }), { count: 1, skippedAttachments: 0 });
+  assert.deepEqual(await fresh.call(MSG.VAULT_IMPORT, { json: malformed, masterPassword: PW }), { count: 1, skippedAttachments: 0, skippedItems: 0 });
   assert.equal((await fresh.call(MSG.VAULT_GET_ALL)).defaultEmail, '');
   assert.equal('defaultEmail' in (await fresh.svc.readData()), false);
 });

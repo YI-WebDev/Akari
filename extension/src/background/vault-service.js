@@ -35,9 +35,20 @@ const MAX_PASSWORD_LENGTH = 1024;
 const MAX_ITEM_ID_LENGTH = 100;
 
 const fail = (code, message) => new AkariError(code, message);
+
+// The "generation" of a data key: the wrapped key of the record it was opened from. A session may only
+// seal data into the record its key belongs to (SECURITY-INVARIANTS.md S-3): a rotation, a restore or
+// another writer that replaced the record makes every older session key unusable for writing.
+const keyGenerationOf = (record) => (record?.wrappedKey ? `${record.wrappedKey.iv}.${record.wrappedKey.ct}` : null);
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
+/**
+ * Runs the functions given to it one at a time, in order. A failure is returned to its caller
+ * and does not stop the queue.
+ * @returns {<T>(fn: () => T | Promise<T>) => Promise<T>}
+ */
 function serialQueue() {
+  /** @type {Promise<unknown>} */
   let tail = Promise.resolve();
   return (fn) => {
     const run = tail.then(fn);
@@ -91,7 +102,7 @@ export function createVaultService({
     if (record) {
       try {
         const dek = await importDek(fromB64(s.dek));
-        c = { dek, data: await readVaultData(record, dek), passwordless: isOpenRecord(record) };
+        c = { dek, data: await readVaultData(record, dek), passwordless: isOpenRecord(record), generation: keyGenerationOf(record) };
       } catch {
         c = null;
       }
@@ -113,7 +124,7 @@ export function createVaultService({
     if (!isOpenRecord(record)) return null;
     try {
       const { dek, data } = await openVaultRecord(record, NO_PASSWORD);
-      await startSession(dek, data, true);
+      await startSession(dek, data, true, record);
     } catch {
       return null;
     }
@@ -177,7 +188,7 @@ export function createVaultService({
     if (generationAtStart !== sessionGeneration) await local.remove(KEEP_KEY);
   }
 
-  async function startSession(dek, data, passwordless) {
+  async function startSession(dek, data, passwordless, record) {
     if (lockInProgress) await lockInProgress;
     const generationAtStart = sessionGeneration;
     await writeSessionDek(dek);
@@ -186,7 +197,7 @@ export function createVaultService({
       throw fail(ERR.LOCKED, 'Vault was locked');
     }
     sessionGeneration++;
-    cache = { dek, data, passwordless };
+    cache = { dek, data, passwordless, generation: keyGenerationOf(record) };
     sweepOncePerSession(true);
     consecutiveBadPasswords = 0;
     try {
@@ -234,7 +245,7 @@ export function createVaultService({
     try {
       if (await isLocked()) return;
       await armAutoLock(false);
-    } catch { }
+    } catch { /* re-arming the timer is retried on the next activity; the alarm already set still locks */ }
   }
 
   function onAlarm(alarm) {
@@ -252,6 +263,12 @@ export function createVaultService({
       const c = await ensureUnlocked();
       const record = await loadRecord();
       if (!record) throw fail(ERR.NOT_INITIALIZED, 'Vault not set up');
+      if (keyGenerationOf(record) !== c.generation) {
+        // The stored record is not the one this key opened: writing would make it unreadable. Lock, so the
+        // next unlock reads what is really stored.
+        await lock();
+        throw fail(ERR.INVALID_STATE, 'The stored vault changed under this session; unlock again');
+      }
       const before = attachmentIdsIn(c.data);
       const draft = structuredClone(c.data);
       const result = await fn(draft);
@@ -295,7 +312,7 @@ export function createVaultService({
           return isAttachmentId(id) && !referenced.has(id);
         });
         await removeQuietly(orphans);
-      } catch { }
+      } catch { /* orphan sweep is best-effort and runs again next session; nothing references these keys */ }
     }).catch(() => {});
   }
 
@@ -303,7 +320,7 @@ export function createVaultService({
     if (!keys.length) return;
     try {
       await local.remove(keys);
-    } catch { }
+    } catch { /* only unreferenced attachment keys; the next sweep retries */ }
   }
 
   function onUnlocked(cb) {
@@ -363,7 +380,7 @@ export function createVaultService({
         : await createVault(password, data, { iterations });
       await local.set({ [VAULT_KEY]: record });
       await local.set({ [BACKUP_KEY]: { lastAt: null, since: now(), snoozeUntil: null } });
-      await startSession(dek, data, isOpenRecord(record));
+      await startSession(dek, data, isOpenRecord(record), record);
       return {};
     });
   }
@@ -420,7 +437,7 @@ export function createVaultService({
       if (!record) throw fail(ERR.NOT_INITIALIZED, 'Vault not set up');
       const open = isOpenRecord(record);
       const { dek, data } = open ? await openVaultRecord(record, NO_PASSWORD) : await verifyPassword(record, password);
-      await startSession(dek, data, open);
+      await startSession(dek, data, open, record);
       return {};
     });
   }
@@ -432,13 +449,22 @@ export function createVaultService({
       const generationAtStart = sessionGeneration;
       const { record: rotated, dek } = await create(c.data);
       await local.set({ [VAULT_KEY]: rotated });
+      // The rotated record is now what is stored: from here on only the new key may be used. Switch the
+      // in-memory session first, so that no later step can leave the old key sealing the new record.
       if (generationAtStart !== sessionGeneration) return;
-      await writeSessionDek(dek);
+      cache = { dek, data: c.data, passwordless: isOpenRecord(rotated), generation: keyGenerationOf(rotated) };
+      try {
+        await writeSessionDek(dek);
+      } catch (e) {
+        // The session in storage still holds the old key, which no longer opens the vault: lock, so the user
+        // unlocks again with the new password. Nothing stored is lost.
+        await lock().catch((lockError) => console.error('[akari] lock after a failed rekey failed', lockError));
+        throw e;
+      }
       if (generationAtStart !== sessionGeneration) {
         await session.remove(SESSION_KEY);
         return;
       }
-      cache = { dek, data: c.data, passwordless: isOpenRecord(rotated) };
       await keepIfNeverLock(dek);
     });
   }
@@ -458,7 +484,9 @@ export function createVaultService({
         // The password is already set; if this fails the vault just keeps "never lock", which the page shows.
         try {
           await runSettings(() => applySettings({ autoLockMinutes: DEFAULT_SETTINGS.autoLockMinutes }));
-        } catch { }
+        } catch (e) {
+          console.warn('[akari] the new password is set, but auto-lock stays at "never"', e?.code ?? e?.name);
+        }
       }
       return { added: adding };
     });
@@ -516,12 +544,22 @@ export function createVaultService({
     attachmentBytes: attachmentBytesIn({ items: [e] }),
   }));
 
-  async function saveItem(item) {
+  /**
+   * @param {unknown} item
+   * @param {unknown} [expectedUpdatedAt] the item's updatedAt when the caller read it. Given, a save of an item
+   *   that changed since (another window, the save bar on a page) fails with CONFLICT instead of overwriting it.
+   *   Optional, so that callers that do not send it (older pages, Akari Desktop) keep working.
+   */
+  async function saveItem(item, expectedUpdatedAt) {
+    if (expectedUpdatedAt !== undefined && !Number.isFinite(expectedUpdatedAt)) throw fail(ERR.INVALID, 'expectedUpdatedAt must be a number');
     const saved = await mutateData((draft) => {
       const t = now();
       const id = isObject(item) ? item.id : undefined;
       let target = typeof id === 'string' && id ? draft.items.find((i) => i.id === id) : null;
       if (typeof id === 'string' && id && !target) throw fail(ERR.NOT_FOUND, 'Item not found');
+      if (target && expectedUpdatedAt !== undefined && target.updatedAt !== expectedUpdatedAt) {
+        throw fail(ERR.CONFLICT, 'Item changed since it was read');
+      }
       const fields = validateItem(item, target);
       if (target) {
         const { id: _id, ...edit } = fields;
@@ -829,7 +867,7 @@ export function createVaultService({
         if (merged.data.defaultEmail) draft.defaultEmail = merged.data.defaultEmail;
         const malformed = merged.ids.reduce((n, id) => n + (incoming.skippedAttachments?.get(id) ?? 0), merged.skippedAttachments);
         const skippedAttachments = malformed + await takeAttachments(draft, known, incoming.attachments, written);
-        return { count: merged.count, skippedAttachments };
+        return { count: merged.count, skippedAttachments, skippedItems: incoming.skippedItems ?? 0 };
       });
     } catch (e) {
       await removeQuietly(written);
@@ -863,13 +901,14 @@ export function createVaultService({
     return { initialized, locked: initialized ? await isLocked() : true, passwordless: isOpenRecord(record) };
   }
 
+  /** @type {Record<string, (msg: any, sender?: chrome.runtime.MessageSender) => unknown>} */
   const table = {
     [MSG.VAULT_STATUS]: () => status(),
     [MSG.VAULT_SETUP]: (m) => setup(m.masterPassword, m.passwordless),
     [MSG.VAULT_UNLOCK]: (m) => unlock(m.masterPassword),
     [MSG.VAULT_LOCK]: async () => { await lock(); return {}; },
     [MSG.VAULT_GET_ALL]: () => getAll(),
-    [MSG.VAULT_SAVE_ITEM]: (m) => saveItem(m.item),
+    [MSG.VAULT_SAVE_ITEM]: (m) => saveItem(m.item, m.expectedUpdatedAt),
     [MSG.VAULT_DELETE_ITEM]: (m) => deleteItem(m.id),
     [MSG.VAULT_DELETE_ITEMS]: (m) => deleteItems(m.ids),
     [MSG.VAULT_RESTORE_ITEMS]: (m) => restoreFromTrash(m.ids),
@@ -897,6 +936,7 @@ export function createVaultService({
     [MSG.SETTINGS_SET]: (m) => setSettings(m.patch, m.masterPassword),
     [MSG.ACTIVITY_PING]: () => ({}),
   };
+  /** @type {Set<string>} */
   const ACTIVE = new Set([
     MSG.VAULT_GET_ALL, MSG.VAULT_SAVE_ITEM, MSG.VAULT_DELETE_ITEM, MSG.VAULT_DELETE_ITEMS, MSG.VAULT_RESTORE_ITEMS, MSG.VAULT_PURGE_ITEMS,
     MSG.VAULT_DELETE_PASSKEY, MSG.VAULT_LINK_APP, MSG.VAULT_UNLINK_APP, MSG.VAULT_PENDING_PASSWORD, MSG.VAULT_ADD_ATTACHMENT,
@@ -913,13 +953,29 @@ export function createVaultService({
     };
   }
 
+  // Whether content scripts are kept out of each storage area (SECURITY-INVARIANTS.md S-9). The session area is
+  // closed to them by default; the local one only where Chrome supports setAccessLevel on it.
+  /** @type {{ session: 'pending' | 'ok' | 'unsupported' | 'failed', local: 'pending' | 'ok' | 'unsupported' | 'failed' }} */
+  const storageProtection = { session: 'pending', local: 'pending' };
+
+  async function restrictToExtension(name, area) {
+    if (typeof area.setAccessLevel !== 'function') {
+      storageProtection[name] = 'unsupported';
+      console.warn(`[akari] storage.${name} cannot be closed to content scripts in this browser`);
+      return;
+    }
+    try {
+      await area.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+      storageProtection[name] = 'ok';
+    } catch (e) {
+      storageProtection[name] = 'failed';
+      console.warn(`[akari] storage.${name} could not be closed to content scripts`, e?.message);
+    }
+  }
+
   function install() {
-    try {
-      Promise.resolve(session.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })).catch(() => {});
-    } catch { }
-    try {
-      Promise.resolve(local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })).catch(() => {});
-    } catch { }
+    restrictToExtension('session', session);
+    restrictToExtension('local', local);
     chrome.alarms?.onAlarm?.addListener(onAlarm);
     getSettings().then((s) => applyLanguage(s.language), () => {});
   }
@@ -927,6 +983,7 @@ export function createVaultService({
   return {
     isLocked, readData, mutateData, onUnlocked, onChanged, getSettings, touchActivity, sanitizeItem, makeItem,
     verifyMasterPassword, isPasswordless: isPasswordlessVault, lock, install, handlers,
+    storageProtection: () => ({ ...storageProtection }),
   };
 }
 

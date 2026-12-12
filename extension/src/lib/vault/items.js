@@ -2,7 +2,7 @@ import { randomInt } from '../../shared/bytes.js';
 import {
   TYPE_IDS, typeOf, hasTemplate, isSecretKind, LIMITS, EXTRA_KINDS, isSecretExtraKind,
 } from '../../shared/item-types.js';
-import { parseOtpauthUri } from '../totp.js';
+import { parseOtpauthUri, normalizeSecret, isValidSecret } from '../totp.js';
 import { invalid, isObject, isHue, MAX_VAULT_ID_LENGTH } from './common.js';
 import { normalizeAttachments, keepAttachments } from './attachments.js';
 import { checkApps, normalizeApps } from './apps.js';
@@ -60,11 +60,33 @@ export function normalizeUrl(url) {
   return withScheme;
 }
 
-function normalizeTotp(t) {
+/**
+ * A TOTP secret checked with lib/totp.js's rule. A secret the item already has is kept even if an older
+ * Akari let it in under a looser rule: refusing it would block every later edit of that item.
+ * @param {string} raw
+ * @param {Set<string>} known secrets already stored in this item
+ * @param {string} message
+ */
+function checkedSecret(raw, known, message) {
+  const secret = normalizeSecret(raw);
+  if (isValidSecret(secret) || known.has(secret)) return secret;
+  throw invalid(message);
+}
+
+/** The TOTP secrets an item has stored now (its own and in extra fields), normalised. */
+function storedSecrets(stored) {
+  const out = new Set();
+  if (typeof stored?.totp?.secret === 'string') out.add(normalizeSecret(stored.totp.secret));
+  for (const e of Array.isArray(stored?.extra) ? stored.extra : []) {
+    if (e?.kind === 'totp' && typeof e.value === 'string' && !/^otpauth:/i.test(e.value)) out.add(normalizeSecret(e.value));
+  }
+  return out;
+}
+
+function normalizeTotp(t, known = new Set()) {
   if (t === null) return null;
   if (!isObject(t) || typeof t.secret !== 'string') throw invalid('Invalid totp');
-  const secret = t.secret.replace(/[\s-]/g, '').replace(/=+$/, '').toUpperCase();
-  if (!/^[A-Z2-7]{8,1024}$/.test(secret)) throw invalid('Invalid totp secret');
+  const secret = checkedSecret(t.secret, known, 'Invalid totp secret');
   const algorithm = t.algorithm == null ? 'SHA1' : String(t.algorithm).toUpperCase().replace('-', '');
   const digits = t.digits ?? 6;
   const period = t.period ?? 30;
@@ -147,7 +169,7 @@ function normalizeFields(type, fields) {
   return out;
 }
 
-function normalizeExtraValue(kind, value) {
+function normalizeExtraValue(kind, value, known) {
   if (kind !== 'date' && kind !== 'totp') return value;
   const v = value.trim();
   if (!v) return '';
@@ -164,12 +186,10 @@ function normalizeExtraValue(kind, value) {
     }
     return v;
   }
-  const secret = v.replace(/[\s-]/g, '').replace(/=+$/, '').toUpperCase();
-  if (!/^[A-Z2-7]{8,1024}$/.test(secret)) throw invalid('Invalid extra totp');
-  return secret;
+  return checkedSecret(v, known, 'Invalid extra totp');
 }
 
-function normalizeExtra(list) {
+function normalizeExtra(list, known = new Set()) {
   if (!Array.isArray(list) || list.length > LIMITS.extraCount) throw invalid('Invalid extra');
   const out = [];
   for (const e of list) {
@@ -181,7 +201,7 @@ function normalizeExtra(list) {
     const raw = e.value.replace(/\r\n?/g, '\n');
     if (label.length > LIMITS.extraLabel || raw.length > LIMITS.extraValue) throw invalid('extra field is too long');
     if (!label && !raw.trim()) continue;
-    out.push({ label, value: normalizeExtraValue(kind, raw), kind, secret: isSecretExtraKind(kind) });
+    out.push({ label, value: normalizeExtraValue(kind, raw, known), kind, secret: isSecretExtraKind(kind) });
   }
   return out;
 }
@@ -189,6 +209,7 @@ function normalizeExtra(list) {
 export function validateItem(item, stored = null) {
   if (!isObject(item)) throw invalid('Item must be an object');
   const has = (k) => item[k] !== undefined;
+  /** @type {Record<string, any>} the checked fields; which ones depends on the item type */
   const out = {};
   if (item.id != null && item.id !== '') {
     if (typeof item.id !== 'string' || item.id.length > MAX_ID_LENGTH) throw invalid('Invalid id');
@@ -214,7 +235,7 @@ export function validateItem(item, stored = null) {
     if (v.length > FIELD_CAPS[key]) throw invalid(key + ' is too long');
     out[key] = v;
   }
-  if (has('totp')) out.totp = normalizeTotp(item.totp);
+  if (has('totp')) out.totp = normalizeTotp(item.totp, storedSecrets(stored));
   if (has('fav')) {
     if (typeof item.fav !== 'boolean') throw invalid('Invalid fav');
     out.fav = item.fav;
@@ -234,7 +255,7 @@ export function validateItem(item, stored = null) {
     if (hasTemplate(type)) out.fields = normalizeFields(type, item.fields);
     else if (!isObject(item.fields) || Object.keys(item.fields).length) throw invalid('fields are not allowed for ' + type);
   }
-  if (has('extra')) out.extra = normalizeExtra(item.extra);
+  if (has('extra')) out.extra = normalizeExtra(item.extra, storedSecrets(stored));
   if (has('attachments')) {
     const list = stored === item ? normalizeAttachments(item.attachments).list : keepAttachments(item.attachments, stored);
     if (stored || list.length) out.attachments = list;

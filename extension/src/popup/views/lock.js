@@ -2,7 +2,7 @@ import { MSG, ERR, NEVER_LOCK } from '../../shared/messages.js';
 import { send } from '../../shared/api.js';
 import { t } from '../../shared/i18n.js';
 import { platform } from '../../shared/platform.js';
-import { S, strengthOf, setPhase } from '../state.js';
+import { S, strengthOf, setPhase, isNewerData, newerDataText } from '../state.js';
 import { h, clear, syncInert, icon } from './dom.js';
 import { shake, wait, reducedMotion } from './fx.js';
 import { setMeter } from './meter.js';
@@ -181,7 +181,9 @@ async function unlock(e) {
     busy = false;
     $('lockSubmit').classList.remove('busy');
     field.classList.add('err');
-    status(st, err?.code === ERR.BAD_PASSWORD ? t('パスワードが違います') : t('解除できませんでした。もう一度入力してください'), { err: true });
+    const why = err?.code === ERR.BAD_PASSWORD ? t('パスワードが違います')
+      : isNewerData(err) ? newerDataText() : t('解除できませんでした。もう一度入力してください');
+    status(st, why, { err: true });
     shake(field);
     input.select();
     input.focus();
@@ -202,10 +204,10 @@ async function openWithoutPassword() {
   status(st, t('gate.opening', null, '保管庫をひらいています…'));
   try {
     await send(MSG.VAULT_UNLOCK, { masterPassword: '' });
-  } catch {
+  } catch (err) {
     busy = false;
     $('lockSubmit').classList.remove('busy');
-    status(st, t('保管庫を読み込めませんでした'), { err: true });
+    status(st, isNewerData(err) ? newerDataText() : t('保管庫を読み込めませんでした'), { err: true });
     return;
   }
   bootLine(t('gate.openKey', null, '鍵を読込'), t('gate.noPassword', null, 'パスワードなし'));
@@ -227,7 +229,7 @@ async function finish(st, { created }) {
     $('setupSubmit').classList.remove('busy');
     $('noPwCreate')?.classList.remove('busy');
     if ($('gate').dataset.mode === 'setup') {
-      try { await send(MSG.VAULT_LOCK); } catch { }
+      try { await send(MSG.VAULT_LOCK); } catch { /* the gate goes to the lock screen either way; a vault still open asks for its status there */ }
       setPhase('locked');
       document.getElementById('app').dataset.phase = 'locked';
       showGate('lock');
@@ -395,7 +397,7 @@ export function initGate({ load, enter }) {
   $('gateVersion').textContent = note;
   try {
     $('gateVersion').textContent = `v${chrome.runtime.getManifest().version} · ${note}`;
-  } catch { }
+  } catch { /* version label is cosmetic */ }
   $('lockForm').addEventListener('submit', unlock);
   $('lockReveal').addEventListener('pointerdown', (e) => e.preventDefault());
   $('lockReveal').addEventListener('click', () => {

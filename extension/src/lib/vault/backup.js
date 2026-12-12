@@ -46,9 +46,7 @@ export function parseBackup(json) {
     throw invalid('Not an Akari backup file');
   }
   if (obj.version > MAX_BACKUP_VERSION) {
-    const e = invalid('Backup from a newer version of Akari');
-    e.newer = true;
-    throw e;
+    throw invalid('Backup from a newer version of Akari', { newer: true });
   }
   return {
     version: obj.version,
@@ -99,15 +97,20 @@ export function normalizeData(data, nowMs = Date.now()) {
   for (const v of data.vaults.map(normalizeVault)) if (v && !vaults.has(v.id)) vaults.set(v.id, v);
   const items = new Map();
   const skippedAttachments = new Map();
+  // Items this version cannot read are not imported, but counted, so the user is told (SECURITY-INVARIANTS.md S-6).
+  let skippedItems = 0;
   for (const raw of data.items) {
     try {
       const { item, skipped } = normalizeImportedItem(raw, nowMs);
       items.set(item.id, item);
       skippedAttachments.set(item.id, skipped);
-    } catch { }
+    } catch {
+      skippedItems++;
+    }
   }
   return {
     vaults: [...vaults.values()], items: [...items.values()], updatedAt: clampTs(data.updatedAt, nowMs, nowMs), skippedAttachments,
+    skippedItems,
     defaultEmail: cleanEmail(data.defaultEmail),
   };
 }

@@ -8,6 +8,6 @@ export async function send(type, payload = {}) {
     throw new AkariError('INTERNAL', e && e.message);
   }
   if (!res) throw new AkariError('INTERNAL', 'No response for ' + type);
-  if (!res.ok) throw new AkariError(res.error?.code || 'INTERNAL', res.error?.message);
+  if (!res.ok) throw new AkariError(res.error?.code || 'INTERNAL', res.error?.message, res.error?.details);
   return res.data;
 }

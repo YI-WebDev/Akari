@@ -360,8 +360,12 @@ async function importBackup(pw) {
     emit('reload');
     const count = res?.count ?? 0;
     const skipped = Number(res?.skippedAttachments) || 0;
-    if (my !== run) { toast(t('{n} 件を読み込みました', { n: count }), skipped ? skippedText(skipped) : name); return; }
-    renderDone({ backup: true, count, skipped, name });
+    const skippedItems = Number(res?.skippedItems) || 0;
+    if (my !== run) {
+      toast(t('{n} 件を読み込みました', { n: count }), skippedItems ? skippedItemsText(skippedItems) : skipped ? skippedText(skipped) : name);
+      return;
+    }
+    renderDone({ backup: true, count, skipped, skippedItems, name });
   } catch (e) {
     if (!live(token) || my !== run) return;
     st.busy = false;
@@ -522,6 +526,7 @@ async function doImport() {
 }
 
 const skippedText = (n) => t('import.skippedAttachments', { n }, '添付ファイル {n} 件は読み込みませんでした');
+const skippedItemsText = (n) => t('import.skippedItems', { n }, 'アイテム {n} 件は読み込めませんでした');
 
 export const resultText = (r) => t('{n} 件を追加 · 重複 {dup} · 無効 {bad}', { n: r.added, dup: r.duplicates, bad: r.invalid })
   + (r.passkeys ? ' · ' + t('パスキー {n}', { n: r.passkeys }) : '');
@@ -538,6 +543,7 @@ function renderDone(r) {
     body = [
       cmdLine(`akari import --backup ${quote(r.name)}`),
       h('div', { class: 'io-log', 'data-f': '' }, logLine('ok', t('{n} 件を読み込みました', { n: r.count }), r.name),
+        r.skippedItems > 0 ? logLine('skip', skippedItemsText(r.skippedItems), t('import.skippedItemsWhy', null, 'このバージョンの Akari では読めない形式です')) : null,
         r.skipped > 0 ? logLine('skip', skippedText(r.skipped), t('import.skippedWhy', null, 'データがないか、容量の上限を超えます')) : null),
       h('p', { class: 'io-note', 'data-f': '' }, t('バックアップのアイテムを、いまの保管庫に追加しました。バックアップのファイルは暗号化されたままです。')),
     ];

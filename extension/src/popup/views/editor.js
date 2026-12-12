@@ -578,7 +578,9 @@ async function save(e) {
     : { ...forSave(mine.original), ...r.value, attachments: mine.attach.kept() };
   let saved;
   try {
-    const res = await call(MSG.VAULT_SAVE_ITEM, { item: payload });
+    // An existing item is saved only if nobody changed it meanwhile (CONFLICT otherwise; see errText).
+    const guard = !isNew && Number.isFinite(mine.original.updatedAt) ? { expectedUpdatedAt: mine.original.updatedAt } : {};
+    const res = await call(MSG.VAULT_SAVE_ITEM, { item: payload, ...guard });
     if (E !== mine) return;
     saved = mergeSaved(res?.item, mine.original ? { ...mine.original, ...r.value } : payload);
   } catch (err) {

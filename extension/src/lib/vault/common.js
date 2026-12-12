@@ -2,7 +2,8 @@ import { fromB64url } from '../../shared/bytes.js';
 import { AkariError } from '../../shared/errors.js';
 import { ERR } from '../../shared/messages.js';
 
-export const invalid = (message) => new AkariError(ERR.INVALID, message);
+/** @param {string} message @param {import('../../shared/errors.js').ErrorDetails} [details] */
+export const invalid = (message, details) => new AkariError(ERR.INVALID, message, details);
 export const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 export const isHue = (v) => Number.isInteger(v) && v >= 0 && v <= 359;
 export const isBox = (b) => isObject(b) && typeof b.iv === 'string' && typeof b.ct === 'string';

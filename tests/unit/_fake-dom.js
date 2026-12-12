@@ -76,6 +76,10 @@ class El {
     if (!this.listeners.has(type)) this.listeners.set(type, []);
     this.listeners.get(type).push(fn);
   }
+  removeEventListener(type, fn) {
+    const list = this.listeners.get(type) || [];
+    if (list.includes(fn)) list.splice(list.indexOf(fn), 1);
+  }
   attachShadow() {
     const root = new El('#shadow-root', this.ownerDocument);
     root.host = this;
