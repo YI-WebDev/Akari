@@ -49,7 +49,9 @@ export async function passkeyFromImport(pk, nowMs = Date.now()) {
   try {
     const key = await crypto.subtle.importKey('pkcs8', fromB64url(pk.privateKey), { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
     const { x, y } = await crypto.subtle.exportKey('jwk', key);
-    publicKey = toB64url(cborEncode(new Map([[1, 2], [3, COSE_ALG_ES256], [-1, 1], [-2, fromB64url(x)], [-3, fromB64url(y)]])));
+    /** @type {Array<[number, number | Uint8Array]>} COSE_Key: kty EC2, alg, crv P-256, x, y */
+    const coseKey = [[1, 2], [3, COSE_ALG_ES256], [-1, 1], [-2, fromB64url(x)], [-3, fromB64url(y)]];
+    publicKey = toB64url(cborEncode(new Map(coseKey)));
   } catch {
     return null;
   }

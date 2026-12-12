@@ -48,7 +48,7 @@ function salvageFields(type, item) {
         normalizeFieldValue(fd, value);
         kept[key] = value;
         continue;
-      } catch { }
+      } catch { /* the value does not fit the field: it is kept below as an extra field, not dropped */ }
     }
     if (value.trim()) moved.push({ label: fd ? fieldLabel(type, key) : key, value, secret: fd ? isSecretKind(fd.kind) : false });
   }

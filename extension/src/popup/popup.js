@@ -35,7 +35,7 @@ import { SESSION_KEY } from '../shared/storage-keys.js';
 const $ = (id) => document.getElementById(id);
 const app = $('app');
 
-try { localStorage.removeItem('akari.themePref'); } catch { }
+try { localStorage.removeItem('akari.themePref'); } catch { /* localStorage/sessionStorage may be unavailable (blocked, quota); the UI preference is optional */ }
 
 const STATUS_POLL_MS = 10000;
 const PING_THROTTLE_MS = 30000;
@@ -113,7 +113,7 @@ function startStatusPoll() {
     try {
       const st = await send(MSG.VAULT_STATUS);
       if (st?.locked) lockNow({ remote: true });
-    } catch { }
+    } catch { /* the next poll, or the session watcher, checks again */ }
   }, STATUS_POLL_MS);
 }
 
@@ -148,12 +148,12 @@ async function lockService() {
     try {
       await send(MSG.VAULT_LOCK);
       return;
-    } catch { }
+    } catch { /* retried once, then checked and reported to the user below */ }
   }
   try {
     const st = await send(MSG.VAULT_STATUS);
     if (st?.locked) return;
-  } catch { }
+  } catch { /* reported to the user just below */ }
   setGateStatus(t('ロックできませんでした。保管庫はまだひらいています'), { err: true });
   toastError(t('ロックできませんでした'), t('もう一度ロックしてください'));
 }
@@ -187,7 +187,7 @@ async function newLogin() {
       const u = new URL(tab.url);
       prefill.url = u.origin;
       prefill.title = siteOf(u.href);
-    } catch { }
+    } catch { /* not a URL: the title is left empty */ }
   }
   const go = () => openEditor({ type: 'login', prefill });
   if (editorOpen()) requestClose(go);
@@ -444,7 +444,7 @@ function reopenAfterLanguage() {
   try {
     target = sessionStorage.getItem(REOPEN_KEY);
     sessionStorage.removeItem(REOPEN_KEY);
-  } catch { }
+  } catch { /* localStorage/sessionStorage may be unavailable (blocked, quota); the UI preference is optional */ }
   if (target !== 'settings' || S.phase !== 'main') return;
   openSettings();
   setTimeout(() => document.querySelector('#setSheet [data-setting="language"] [aria-checked="true"]')?.focus({ preventScroll: true }), 80);

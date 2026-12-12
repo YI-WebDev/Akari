@@ -15,7 +15,7 @@ function saltOf(record) {
   try {
     const salt = fromB64(record.kdf.salt);
     if (salt.length >= MIN_SALT_BYTES) return salt;
-  } catch { }
+  } catch { /* falls through to the INVALID error below */ }
   throw invalid('Malformed vault salt');
 }
 

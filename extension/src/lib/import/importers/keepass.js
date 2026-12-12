@@ -23,8 +23,15 @@ export const MAX_XML_CHARS = 64 * 1024 * 1024;
 const MAX_NODES = 1_000_000;
 const MAX_DEPTH = 256;
 
-const NO_ATTRS = Object.freeze({});
-const NO_CHILDREN = Object.freeze([]);
+/** @typedef {{ name: string, attrs: Record<string, string>, children: XmlNode[], text: string }} XmlNode */
+// Shared empty values, replaced on first write (most nodes have neither): typed as their writable form.
+/** @type {Record<string, string>} */
+const NO_ATTRS = {};
+/** @type {XmlNode[]} */
+const NO_CHILDREN = [];
+// Frozen so that a write that forgot to replace them fails loudly instead of sharing data between nodes.
+Object.freeze(NO_ATTRS);
+Object.freeze(NO_CHILDREN);
 const isBlank = (s) => !/\S/.test(s);
 const normEol = (s) => (s.indexOf('\r') < 0 ? s : s.replace(/\r\n?/g, '\n'));
 

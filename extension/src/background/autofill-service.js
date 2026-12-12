@@ -40,6 +40,7 @@ const identityName = (x) => x.fullName || personName(x.firstName, x.middleName, 
 
 const fieldLimit = (v) => (Number.isInteger(v) && v > 0 ? v : null);
 
+/** @param {{ minLength?: number, maxLength?: number }} [field] */
 export function suggestedLength({ minLength, maxLength } = {}) {
   const shortest = Math.max(SUGGESTED_MIN_LENGTH, fieldLimit(minLength) ?? SUGGESTED_MIN_LENGTH);
   const longest = Math.min(SUGGESTED_MAX_LENGTH, fieldLimit(maxLength) ?? SUGGESTED_MAX_LENGTH);
@@ -107,6 +108,7 @@ export function createAutofillService({ chrome, vault, now = Date.now }) {
         if (it) it.lastUsedAt = now();
       });
     } catch {
+      // "last used" is a hint for sorting; a locked or busy vault must not fail the fill itself
     }
   }
 
@@ -438,6 +440,7 @@ export function createAutofillService({ chrome, vault, now = Date.now }) {
       try {
         await chrome.action.openPopup();
       } catch {
+        // the tab or window may have closed meanwhile; the badge/popup is best-effort
       }
       return;
     }

@@ -57,7 +57,7 @@
         lang = resolve(res.data?.language);
         themePref = res.data?.theme;
       }, () => {});
-  } catch { }
+  } catch { /* without settings the page UI follows the browser language */ }
 
   function theme() {
     if (themePref === 'light') return 'light';

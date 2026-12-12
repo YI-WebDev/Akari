@@ -129,6 +129,7 @@ test('vendored OpenPGP.js loads in an extension page and round-trips under the e
       gnupg: td.decode(await decryptPgp(te.encode(gpg), 'gnupg-pass')),
       node: td.decode(await decryptPgp(te.encode(nodeMsg), 'node-pass')),
       argon2: td.decode(await decryptPgp(te.encode(argonMsg), 'pw')),
+      // eslint-disable-next-line no-new-func -- the page's CSP must refuse it; this is the probe
       evalBlocked: (() => { try { new Function('return 1'); return false; } catch { return true; } })(),
       armored,
     };

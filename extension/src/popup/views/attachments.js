@@ -50,7 +50,7 @@ function usage() {
   try {
     const u = attachmentUsage();
     if (u && Number.isFinite(u.used) && Number.isFinite(u.limit)) return u;
-  } catch {}
+  } catch { /* usage is shown only when known */ }
   return { used: 0, limit: ATTACHMENT_LIMITS.totalBytes };
 }
 
@@ -426,7 +426,7 @@ export function createAttachmentsEditor({ item = null, onDirty = () => {} } = {}
       }
       q.render();
       done++;
-      try { onProgress?.(done, total); } catch {}
+      try { onProgress?.(done, total); } catch { /* a progress callback failure must not stop the upload */ }
     }));
     const ok = total - failed.length;
     busy = false;

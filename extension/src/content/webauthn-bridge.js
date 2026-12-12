@@ -243,6 +243,7 @@
     try {
       res = await send(message);
     } catch {
+      // no answer is handled just below as a failure (res stays null)
     }
     if (card.d !== d) return;
     if (res && res.ok && res.data && res.data.credential) {

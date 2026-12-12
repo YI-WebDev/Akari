@@ -15,7 +15,7 @@ const levelLabel = (lv) => t(['—', '弱い', '普通', '強い', '非常に強
 const RANGE = { random: [8, 48], phrase: [3, 8] };
 
 const opts = { mode: 'random', length: 20, words: 4, upper: true, digits: true, symbols: true, avoidAmbiguous: false };
-try { Object.assign(opts, pick(JSON.parse(localStorage.getItem(KEY) || '{}'))); } catch { }
+try { Object.assign(opts, pick(JSON.parse(localStorage.getItem(KEY) || '{}'))); } catch { /* localStorage/sessionStorage may be unavailable (blocked, quota); the UI preference is optional */ }
 
 function pick(o) {
   const out = {};
@@ -26,7 +26,7 @@ function pick(o) {
   return out;
 }
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const saveOpts = () => { try { localStorage.setItem(KEY, JSON.stringify(opts)); } catch { } };
+const saveOpts = () => { try { localStorage.setItem(KEY, JSON.stringify(opts)); } catch { /* localStorage/sessionStorage may be unavailable (blocked, quota); the UI preference is optional */ } };
 
 export const levelFromBits = (bits) => (!bits ? 0 : bits < 40 ? 1 : bits < 64 ? 2 : bits < 88 ? 3 : 4);
 
@@ -291,7 +291,7 @@ export function initGenerator() {
   sl.addEventListener('pointerdown', (e) => {
     dragging = true;
     sl.classList.add('drag');
-    try { sl.setPointerCapture(e.pointerId); } catch { }
+    try { sl.setPointerCapture(e.pointerId); } catch { /* cosmetic only: the element or API may be gone; nothing depends on it */ }
     slideTo(e.clientX);
   });
   sl.addEventListener('pointermove', (e) => { if (dragging) slideTo(e.clientX); });

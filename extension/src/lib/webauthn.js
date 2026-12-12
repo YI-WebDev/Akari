@@ -66,13 +66,15 @@ export async function createCredential({ rpId, userHandle, clientDataHash, uv = 
 
   const publicX = rawPub.subarray(1, 1 + P256_COORDINATE_BYTES);
   const publicY = rawPub.subarray(1 + P256_COORDINATE_BYTES, 1 + 2 * P256_COORDINATE_BYTES);
-  const cosePublicKey = cborEncode(new Map([
+  /** @type {Array<[number, number | Uint8Array]>} */
+  const coseKey = [
     [COSE_KEY_TYPE, COSE_KTY_EC2],
     [COSE_KEY_ALG, COSE_ALG_ES256],
     [COSE_KEY_CURVE, COSE_CRV_P256],
     [COSE_KEY_X, publicX],
     [COSE_KEY_Y, publicY],
-  ]));
+  ];
+  const cosePublicKey = cborEncode(new Map(coseKey));
 
   const credentialId = randomBytes(CREDENTIAL_ID_BYTES);
   const flags = FLAG_UP | (uv ? FLAG_UV : 0) | FLAG_BE | FLAG_BS | FLAG_AT;

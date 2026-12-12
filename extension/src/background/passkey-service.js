@@ -348,8 +348,6 @@ export function createPasskeyService({ chrome, vault }) {
     const cred = await createCredential({
       rpId: req.rpId,
       userHandle: fromB64url(req.user.id),
-      userName: req.user.name,
-      userDisplayName: req.user.displayName,
       clientDataHash: await sha256(clientDataJSON),
       uv: entry.verifiedAt != null,
     });

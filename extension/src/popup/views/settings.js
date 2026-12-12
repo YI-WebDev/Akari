@@ -199,7 +199,7 @@ async function setSetting(key, raw) {
     setCmd(`akari config set ${CMD_VALUES[key](value)}`);
     emit('settingsChanged', key);
     if (key === 'language') {
-      try { sessionStorage.setItem(REOPEN_KEY, 'settings'); } catch { }
+      try { sessionStorage.setItem(REOPEN_KEY, 'settings'); } catch { /* localStorage/sessionStorage may be unavailable (blocked, quota); the UI preference is optional */ }
       setTimeout(() => location.reload(), RELOAD_DELAY_MS);
     }
   } catch (e) {
@@ -322,7 +322,7 @@ async function passwordChanged(passwordless) {
   emit('passwordlessChanged', passwordless);
   try {
     setSettings(await call(MSG.SETTINGS_GET));
-  } catch { }
+  } catch { /* the chips keep their previous values; the next settings load corrects them */ }
   syncChips();
   syncPasswordRow();
   emit('settingsChanged', 'autoLockMinutes');
@@ -541,7 +541,7 @@ export function initSettings() {
   $('setVersion').textContent = `akari · ${note}`;
   try {
     $('setVersion').textContent = `akari v${chrome.runtime.getManifest().version} · ${note}`;
-  } catch { }
+  } catch { /* version label is cosmetic */ }
   addHostPage();
   if (desktop) chipOf('autoLockMinutes', 0).textContent = t('アプリを終了したとき');
   // The default email only feeds the menu on web pages.

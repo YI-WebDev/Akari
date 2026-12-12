@@ -8,6 +8,7 @@ const SHAPE = {
 };
 export const accepts = (headers) => fits(headers, SHAPE);
 
+/** @type {Array<[string, [string, string] | null, boolean]>} column, [type, field] slot (null: extra address line), secret. */
 const CARD_AND_IDENTITY_COLUMNS = [
   ['cardholdername', ['card', 'cardholder'], false],
   ['cardnumber', ['card', 'number'], true],

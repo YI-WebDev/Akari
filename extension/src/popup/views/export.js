@@ -272,7 +272,7 @@ async function doExport(e) {
 async function noteBackup() {
   try {
     await call(MSG.BACKUP_RECORD);
-  } catch { }
+  } catch { /* the file is already saved; only the reminder date is not updated, and it asks again later */ }
   emit('backupDone');
 }
 

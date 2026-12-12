@@ -30,6 +30,7 @@ export function createBadgeService({ chrome, vault }) {
     try {
       await chrome.action.setBadgeText({ tabId: tab.id, text });
     } catch {
+      // the tab or window may have closed meanwhile; the badge/popup is best-effort
     }
   }
 
@@ -60,6 +61,7 @@ export function createBadgeService({ chrome, vault }) {
       quiet(chrome.action.setBadgeBackgroundColor({ color: BADGE_BACKGROUND }));
       quiet(chrome.action.setBadgeTextColor?.({ color: BADGE_TEXT }));
     } catch {
+      // the tab or window may have closed meanwhile; the badge/popup is best-effort
     }
     chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
       if (changeInfo.url !== undefined || changeInfo.status !== undefined) quiet(refreshTab(tabId));

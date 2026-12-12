@@ -1,5 +1,10 @@
 import { t } from './i18n.js';
 
+/**
+ * One field of an item type.
+ * @typedef {{ key: string, label: string, kind: string, options?: ReadonlyArray<{ id: string, label: string }>, [more: string]: unknown }} FieldDef
+ */
+/** @returns {Readonly<FieldDef>} */
 const f = (key, label, kind = 'text', extra = {}) => Object.freeze({ key, label, kind, ...extra });
 const opt = (id, label) => Object.freeze({ id, label });
 

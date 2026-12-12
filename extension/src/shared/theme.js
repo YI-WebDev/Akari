@@ -12,13 +12,13 @@
   function apply(next) {
     pref = CHOICES.includes(next) ? next : 'dark';
     paint();
-    try { localStorage.setItem(KEY, pref); } catch { }
+    try { localStorage.setItem(KEY, pref); } catch { /* localStorage/sessionStorage may be unavailable (blocked, quota); the UI preference is optional */ }
   }
 
   try {
     const saved = localStorage.getItem(KEY);
     if (CHOICES.includes(saved)) pref = saved;
-  } catch { }
+  } catch { /* localStorage/sessionStorage may be unavailable (blocked, quota); the UI preference is optional */ }
   paint();
   media?.addEventListener?.('change', () => { if (pref === 'auto') paint(); });
 

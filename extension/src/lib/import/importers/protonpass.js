@@ -41,6 +41,7 @@ const P256_SCALAR_LENGTH = 32;
 const URL_SEPARATOR = /\r?\n|,(?=\s*[a-z][a-z0-9+.-]*:\/\/)/i;
 const WIFI_SECURITY = { 1: 'wpa', 2: 'wpa2', 3: 'wpa3', 4: 'wep' };
 
+/** @type {Array<[string, Array<[string | null, ...string[]]>]>} item type → [field key (null: kept as an extra field), column names...]. */
 const TEMPLATES = [
   ['apiCredential', [['keyId', 'API Key', 'APIキー'], ['secret', 'Secret', '秘密'], ['expiry', 'Expiry Date', '有効期限'], [null, 'Permissions', '許可']]],
   ['database', [['host', 'Host', 'ホスト'], ['port', 'Port', 'ポート'], ['username', 'Username', 'ユーザー名'], ['password', 'Password', 'パスワード'], ['dbType', 'Database Type', 'データベース種類']]],
