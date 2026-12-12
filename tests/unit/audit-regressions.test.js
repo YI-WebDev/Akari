@@ -186,3 +186,76 @@ test('api.send rebuilds the AkariError with its details', async () => {
   assert.deepEqual(await send('TEST_EXT_ONLY'), { who: 'extension' });
   delete globalThis.chrome.runtime.sendMessage;
 });
+
+// ---- Storage access level (P2: Chrome storage access level, SECURITY-INVARIANTS.md S-9) ----
+
+test('storage access level: success, a failure and a browser without the API are each recorded, not swallowed', async () => {
+  const { fakeChrome, fakeArea, makeService } = await import('./_vault-harness.js');
+  const warnings = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(' '));
+  try {
+    const ok = makeService();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(ok.svc.storageProtection(), { session: 'ok', local: 'ok' });
+    assert.equal(ok.chrome.storage.local.accessLevel, 'TRUSTED_CONTEXTS');
+
+    const local = fakeArea();
+    local.setAccessLevel = async () => { throw new Error('injected: not supported for local'); };
+    const session = fakeArea();
+    delete session.setAccessLevel;
+    const bad = makeService({ chrome: fakeChrome({ local, session }) });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(bad.svc.storageProtection(), { session: 'unsupported', local: 'failed' });
+    assert.equal(warnings.length, 2, 'both are logged');
+    assert.ok(warnings.some((w) => w.includes('storage.local') && w.includes('injected')));
+    assert.ok(warnings.some((w) => w.includes('storage.session')));
+  } finally {
+    console.warn = origWarn;
+  }
+});
+
+// ---- One classification of which messages count as user activity (Phase 3: write/active classification) ----
+
+// Every handler is either activity (re-arms auto-lock) or not. A new message type fails here until someone decides.
+const ACTIVE_TYPES = [
+  'vault/getAll', 'vault/saveItem', 'vault/deleteItem', 'vault/deleteItems', 'vault/restoreItems', 'vault/purgeItems',
+  'vault/deletePasskey', 'vault/linkApp', 'vault/unlinkApp', 'vault/pendingPassword', 'vault/addAttachment',
+  'vault/changePassword', 'vault/removePassword', 'vault/export', 'vault/import', 'vault/importItems', 'vault/exportPlain',
+  'vault/createVault', 'vault/updateVault', 'vault/deleteVault', 'vault/setDefaultEmail', 'settings/set', 'activity/ping',
+  'backup/snooze', 'backup/record',
+];
+const PASSIVE_TYPES = ['vault/status', 'vault/setup', 'vault/unlock', 'vault/lock', 'vault/getAttachment', 'settings/get', 'backup/status'];
+
+test('activity classification: every vault-service handler is classified exactly once', async () => {
+  const { makeService } = await import('./_vault-harness.js');
+  const { svc } = makeService();
+  const types = Object.keys(svc.handlers).sort();
+  assert.deepEqual(types, [...ACTIVE_TYPES, ...PASSIVE_TYPES].sort());
+  assert.equal(new Set([...ACTIVE_TYPES, ...PASSIVE_TYPES]).size, ACTIVE_TYPES.length + PASSIVE_TYPES.length);
+});
+
+test('activity classification: activity re-arms the auto-lock alarm, status reads do not', async () => {
+  const { setupUnlocked } = await import('./_vault-harness.js');
+  const ctx = await setupUnlocked();
+  const rearms = async (type) => {
+    ctx.clock.t += 60_000; // past the re-arm throttle
+    ctx.chrome.alarms.map.clear();
+    await ctx.call(type);
+    return ctx.chrome.alarms.map.size > 0;
+  };
+  for (const type of ['activity/ping', 'vault/getAll']) assert.equal(await rearms(type), true, type);
+  for (const type of ['vault/status', 'settings/get', 'backup/status']) assert.equal(await rearms(type), false, type);
+});
+
+// ---- Migrations (Phase 3: one source of truth for the data schema) ----
+
+test('schema: exactly one migration per version step, and each is idempotent on already-migrated data', async () => {
+  const { DATA_SCHEMA, migrateData } = await import('../../extension/src/lib/vault/schema.js');
+  for (let from = 0; from <= DATA_SCHEMA; from++) {
+    const data = { schema: from, vaults: [], items: [{ id: 'a', title: 't' }], updatedAt: 1 };
+    const once = migrateData(structuredClone(data));
+    assert.equal(once.schema, DATA_SCHEMA);
+    assert.deepEqual(migrateData(structuredClone(once)), once, `from ${from}`);
+  }
+});
