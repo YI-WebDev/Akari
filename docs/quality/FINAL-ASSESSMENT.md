@@ -41,7 +41,7 @@ Desktop の `Cargo.lock` に RustSec の脆弱性 4 件（serde_json 3 件、coo
 | Akari CI | 通過 |
 | Desktop JS テスト（Linux） | 79 / 80（1 件は Windows 専用） |
 | Desktop Rust テスト（Linux で実行できる範囲） | akari-store 41、akari-appfill 169 通過 |
-| Desktop CI（Windows） | JS・契約・npm/cargo audit は通過。Rust（fmt・clippy・テスト・リリースビルド）は最終確認を PROGRESS.md に記録 |
+| Desktop CI（Windows、実行 48969867843） | js（JS・契約）と audit（npm・cargo）は通過。rust は fmt・clippy が通過、`cargo test` は単体テスト（akari-appfill 169 ほか）が通過したが、`akari-appfill` の結合テスト 22 件が失敗（管理者で動く実行環境のため設計どおり入力を断る、D-DESK-7）。リリースビルドは未実行 |
 | ゲートの訓練（下記） | 21 / 21 を検出 |
 
 ## 3. ゲートの訓練（わざと違反を入れて検出されるか）【実測】
@@ -103,7 +103,7 @@ UI 層のテストの薄さ（単体 1.8%、E2E カバレッジ未測定）。�
 
 | 条件 | 判定 |
 |---|---|
-| CI が構築され、実際に動作している | 達成（両リポジトリ） |
+| CI が構築され、実際に動作している | 達成（両リポジトリで動作。ただし Desktop の rust ジョブは D-DESK-7 で赤。範囲の判断は所有者） |
 | 重要な境界に型と契約がある | 達成（`types.d.ts`、checkJs のコア層 0、公開 API） |
 | モジュールの責務と依存が明確 | 達成（MODULE-MAP、DEPENDENCY-RULES、機械検査） |
 | 重大な既知のセキュリティ問題が解消 | 達成（P0 なし、P1 解消、セキュリティ系 P2 解消。残るリスクは台帳に記録） |
@@ -135,3 +135,5 @@ UI 層のテストの薄さ（単体 1.8%、E2E カバレッジ未測定）。�
 - Windows 実機での Desktop の UI 操作（CI はビルドとテストだけ）。
 - ブラウザでの大規模な保管庫の書き込み時間。
 - 過去のテスト用鍵がどこかで使われたことがないか（D-HIST-1）。
+- Desktop のリリースビルドが CI で通るか（rust ジョブがテストの段階で止まるため未実行）。
+- Desktop の結合テストが、管理者でないアカウントで通るか（実行していない）。

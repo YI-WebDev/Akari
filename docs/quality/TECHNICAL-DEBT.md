@@ -17,5 +17,9 @@
 | D-DESK-1 | Desktop で `keep.bin` を消せなかったとき、アプリを再起動すると `revoked` が失われ再び開ける | `Akari-Desktop/crates/akari-store/src/keep.rs` | 失効の印を永続化すると、その印の削除失敗という同じ問題が起きる | 起動時に失効の印（別ファイル）を確かめる、または DPAPI の鍵を作り直す | 中 |
 | D-DESK-2 | Desktop の Windows 専用テスト（DPAPI、ファイル削除の失敗）は Windows CI でしか動かない | `Akari-Desktop` | Linux では実行できない | Windows CI の結果を毎回確かめる（CI 済み） | 低 |
 | D-DESK-3 | Desktop の `isNewer()` が `details.newer` → `e.newer` → メッセージの正規表現の順に見ている | `Akari-Desktop/desktop/views/restore-core.js` | 古い Akari を固定している間の互換のため | Akari の `details.newer` を含む版に固定した後、正規表現の判定を消す | 低 |
+| D-DESK-4 | Desktop の `unsafe` のうち約 15 か所に `// SAFETY:` の説明が無い（監査の P3-10） | `Akari-Desktop/crates/akari-appfill/src/win/*` | 既存のコード | 説明を書き、clippy で強制する | 中 |
+| D-DESK-5 | Desktop のコメントが、リポジトリに無い手元の設計文書を約 100 か所で参照している | Akari Desktop の Rust・JS | 所有者の手元にだけある文書 | 所有者が文書を入れるか、参照を差し替える | 中 |
+| D-DESK-6 | Desktop の E2E が CI に無い | `Akari-Desktop/scripts/e2e.mjs` | Windows のデスクトップ操作が要る | windows-latest で動かして CI に入れる | 中 |
+| D-DESK-7 | Desktop の CI（rust ジョブ）で `akari-appfill` の結合テストが、管理者で動く実行環境のため設計どおり失敗する | Akari Desktop の Windows CI | 範囲の変更は所有者の判断 | 管理者でない実行環境を用意するか、範囲を決める | 高 |
 | D-DEP-1 | Desktop の `cargo audit` に、許可した警告が 6 件ある（保守されていない・取り下げられたクレート、脆弱性ではない） | `Akari-Desktop/Cargo.lock` | Tauri の依存の奥にあり、直接は替えられない | Tauri の更新で消えたら許可を外す | 低 |
 | D-MIG-1 | `storage.local` の `setAccessLevel` が効く Chrome の版が未確認 | `vault-service.js`（S-9） | 公式文書で確かめられていない | 確かめて `minimum_chrome_version` と SECURITY-INVARIANTS.md を直す | 低 |
