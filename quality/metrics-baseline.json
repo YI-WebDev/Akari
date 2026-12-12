@@ -6,71 +6,61 @@
   },
   "totals": {
     "files": 123,
-    "codeLines": 20037,
-    "functions": 2730,
-    "functionsOverLines": 20,
+    "codeLines": 20048,
+    "functions": 2734,
+    "functionsOverLines": 8,
     "functionsOverComplexity": 69,
     "functionsOverNesting": 16,
     "maxComplexity": 62,
     "maxNesting": 9,
-    "maxFunctionLines": 1154,
+    "maxFunctionLines": 217,
     "maxFileLines": 1155,
     "emptyCatches": 0,
     "duplicateWindows": 0
   },
   "offenders": {
-    "background/autofill-service.js#createAutofillService": {
-      "lines": 401,
-      "complexity": 2,
-      "nesting": 1
-    },
     "background/autofill-service.js#offerSave": {
-      "lines": 46,
+      "lines": 40,
       "complexity": 31,
       "nesting": 1
     },
-    "background/passkey-service.js#createPasskeyService": {
-      "lines": 448,
-      "complexity": 1,
-      "nesting": 0
-    },
     "background/passkey-service.js#parseCreate": {
-      "lines": 28,
+      "lines": 27,
       "complexity": 17,
       "nesting": 1
     },
     "background/vault-service.js#createVaultService": {
-      "lines": 923,
+      "lines": 127,
       "complexity": 2,
       "nesting": 1
     },
     "background/vault-service.js#(anonymous)~36": {
-      "lines": 27,
+      "lines": 25,
       "complexity": 19,
       "nesting": 3
     },
     "content/autofill.js#(anonymous)": {
-      "lines": 1154,
+      "lines": 217,
       "complexity": 9,
       "nesting": 2
     },
     "content/autofill.js#identityKind": {
-      "lines": 17,
+      "lines": 14,
       "complexity": 16,
       "nesting": 1
     },
     "content/autofill.js#isEmailField": {
-      "lines": 12,
+      "lines": 11,
       "complexity": 19,
       "nesting": 1
     },
     "content/autofill.js#openMenu": {
-      "lines": 18,
+      "lines": 15,
       "complexity": 11,
       "nesting": 5
     },
     "content/autofill.js#chooseSuggestion": {
-      "lines": 33,
+      "lines": 31,
       "complexity": 19,
       "nesting": 3
     },
@@ -79,28 +69,13 @@
       "complexity": 21,
       "nesting": 6
     },
-    "content/autofill.js#showSaveBar": {
-      "lines": 88,
-      "complexity": 9,
-      "nesting": 1
-    },
     "content/autofill.js#isSubmitLike": {
       "lines": 14,
       "complexity": 16,
       "nesting": 1
     },
-    "content/menu-view.js#(anonymous)": {
-      "lines": 200,
-      "complexity": 1,
-      "nesting": 0
-    },
-    "content/menu-view.js#render": {
-      "lines": 159,
-      "complexity": 7,
-      "nesting": 2
-    },
     "content/shadow-ui.js#(anonymous)": {
-      "lines": 296,
+      "lines": 165,
       "complexity": 2,
       "nesting": 1
     },
@@ -109,23 +84,13 @@
       "complexity": 17,
       "nesting": 2
     },
-    "content/webauthn-bridge.js#(anonymous)": {
-      "lines": 291,
-      "complexity": 4,
-      "nesting": 1
-    },
     "content/webauthn-bridge.js#act": {
-      "lines": 40,
+      "lines": 39,
       "complexity": 17,
       "nesting": 1
     },
-    "content/webauthn-page.js#(anonymous)": {
-      "lines": 272,
-      "complexity": 14,
-      "nesting": 2
-    },
     "lib/cbor.js#encodeInto": {
-      "lines": 47,
+      "lines": 41,
       "complexity": 20,
       "nesting": 3
     },
@@ -135,12 +100,12 @@
       "nesting": 3
     },
     "lib/export/bitwarden.js#(anonymous)~4": {
-      "lines": 43,
+      "lines": 42,
       "complexity": 20,
       "nesting": 3
     },
     "lib/health.js#passwordHealth": {
-      "lines": 25,
+      "lines": 23,
       "complexity": 16,
       "nesting": 2
     },
@@ -150,7 +115,7 @@
       "nesting": 2
     },
     "lib/import/importers/_fields.js#put": {
-      "lines": 21,
+      "lines": 20,
       "complexity": 23,
       "nesting": 5
     },
@@ -165,32 +130,32 @@
       "nesting": 1
     },
     "lib/import/importers/bitwarden.js#typedItem": {
-      "lines": 19,
+      "lines": 18,
       "complexity": 18,
       "nesting": 2
     },
     "lib/import/importers/bitwarden.js#parse": {
-      "lines": 69,
+      "lines": 64,
       "complexity": 36,
       "nesting": 5
     },
     "lib/import/importers/dashlane.js#fromCsv": {
-      "lines": 34,
+      "lines": 32,
       "complexity": 16,
       "nesting": 5
     },
     "lib/import/importers/dashlane.js#fromLegacyJson": {
-      "lines": 29,
+      "lines": 28,
       "complexity": 17,
       "nesting": 6
     },
     "lib/import/importers/enpass.js#parse": {
-      "lines": 67,
+      "lines": 59,
       "complexity": 31,
       "nesting": 4
     },
     "lib/import/importers/generic.js#(anonymous)~19": {
-      "lines": 41,
+      "lines": 37,
       "complexity": 21,
       "nesting": 3
     },
@@ -200,52 +165,52 @@
       "nesting": 3
     },
     "lib/import/importers/keepass.js#parseXml": {
-      "lines": 89,
+      "lines": 84,
       "complexity": 45,
       "nesting": 6
     },
     "lib/import/importers/keepass.js#findTotp": {
-      "lines": 42,
+      "lines": 41,
       "complexity": 25,
       "nesting": 2
     },
     "lib/import/importers/keepass.js#toItem": {
-      "lines": 41,
+      "lines": 39,
       "complexity": 26,
       "nesting": 2
     },
     "lib/import/importers/keeper.js#entriesOf": {
-      "lines": 24,
+      "lines": 22,
       "complexity": 18,
       "nesting": 4
     },
     "lib/import/importers/keeper.js#parse": {
-      "lines": 63,
+      "lines": 59,
       "complexity": 29,
       "nesting": 5
     },
     "lib/import/importers/nordpass.js#(anonymous)~3": {
-      "lines": 48,
+      "lines": 41,
       "complexity": 17,
       "nesting": 1
     },
     "lib/import/importers/onepassword.js#emit": {
-      "lines": 65,
+      "lines": 54,
       "complexity": 22,
       "nesting": 4
     },
     "lib/import/importers/onepassword.js#puxFieldEntries": {
-      "lines": 31,
+      "lines": 30,
       "complexity": 24,
       "nesting": 2
     },
     "lib/import/importers/onepassword.js#from1puxItem": {
-      "lines": 48,
+      "lines": 47,
       "complexity": 36,
       "nesting": 4
     },
     "lib/import/importers/onepassword.js#from1pifRecord": {
-      "lines": 54,
+      "lines": 53,
       "complexity": 42,
       "nesting": 4
     },
@@ -255,42 +220,37 @@
       "nesting": 6
     },
     "lib/import/importers/protonpass.js#identity": {
-      "lines": 17,
+      "lines": 16,
       "complexity": 14,
       "nesting": 5
     },
     "lib/import/importers/protonpass.js#fromJson": {
-      "lines": 62,
+      "lines": 56,
       "complexity": 39,
       "nesting": 8
     },
     "lib/import/importers/roboform.js#(anonymous)": {
-      "lines": 49,
+      "lines": 48,
       "complexity": 25,
       "nesting": 4
     },
     "lib/import/model.js#makeImported": {
-      "lines": 30,
+      "lines": 29,
       "complexity": 26,
       "nesting": 2
     },
-    "lib/import/msgpack.js#decodeMsgpack": {
-      "lines": 101,
-      "complexity": 6,
-      "nesting": 2
-    },
     "lib/import/msgpack.js#read": {
-      "lines": 43,
+      "lines": 36,
       "complexity": 41,
       "nesting": 1
     },
     "lib/pgp.js#decryptPgp": {
-      "lines": 47,
+      "lines": 42,
       "complexity": 18,
       "nesting": 2
     },
     "lib/strength.js#analyse": {
-      "lines": 80,
+      "lines": 79,
       "complexity": 51,
       "nesting": 6
     },
@@ -300,12 +260,12 @@
       "nesting": 2
     },
     "lib/vault/backup.js#mergeData": {
-      "lines": 63,
+      "lines": 57,
       "complexity": 24,
       "nesting": 5
     },
     "lib/vault/import-items.js#addImportedItems": {
-      "lines": 64,
+      "lines": 49,
       "complexity": 21,
       "nesting": 4
     },
@@ -315,7 +275,7 @@
       "nesting": 1
     },
     "lib/vault/items.js#normalizeFieldValue": {
-      "lines": 43,
+      "lines": 41,
       "complexity": 30,
       "nesting": 2
     },
@@ -325,7 +285,7 @@
       "nesting": 2
     },
     "lib/vault/items.js#validateItem": {
-      "lines": 65,
+      "lines": 64,
       "complexity": 54,
       "nesting": 4
     },
@@ -340,27 +300,17 @@
       "nesting": 2
     },
     "popup/controllers/keyboard.js#onKey": {
-      "lines": 86,
+      "lines": 83,
       "complexity": 62,
       "nesting": 3
     },
-    "popup/popup.js#wire": {
-      "lines": 156,
-      "complexity": 1,
-      "nesting": 0
-    },
-    "popup/views/attachments.js#createAttachmentsEditor": {
-      "lines": 383,
-      "complexity": 3,
-      "nesting": 1
-    },
     "popup/views/attachments.js#addFiles": {
-      "lines": 46,
+      "lines": 44,
       "complexity": 22,
       "nesting": 4
     },
     "popup/views/detail.js#renderDetail": {
-      "lines": 52,
+      "lines": 51,
       "complexity": 20,
       "nesting": 4
     },
@@ -370,7 +320,7 @@
       "nesting": 9
     },
     "popup/views/editor.js#derivedTitle": {
-      "lines": 21,
+      "lines": 20,
       "complexity": 20,
       "nesting": 1
     },
@@ -380,7 +330,7 @@
       "nesting": 3
     },
     "popup/views/editor.js#templateField": {
-      "lines": 101,
+      "lines": 54,
       "complexity": 27,
       "nesting": 2
     },
@@ -390,17 +340,17 @@
       "nesting": 2
     },
     "popup/views/editor.js#collect": {
-      "lines": 45,
+      "lines": 42,
       "complexity": 30,
       "nesting": 3
     },
     "popup/views/editor.js#save": {
-      "lines": 101,
+      "lines": 86,
       "complexity": 27,
       "nesting": 3
     },
     "popup/views/editor.js#openEditor": {
-      "lines": 117,
+      "lines": 91,
       "complexity": 26,
       "nesting": 3
     },
@@ -408,11 +358,6 @@
       "lines": 84,
       "complexity": 33,
       "nesting": 4
-    },
-    "popup/views/extra-fields.js#createExtrasEditor": {
-      "lines": 450,
-      "complexity": 4,
-      "nesting": 1
     },
     "popup/views/extra-fields.js#changeKind": {
       "lines": 30,
@@ -425,7 +370,7 @@
       "nesting": 3
     },
     "popup/views/list.js#renderList": {
-      "lines": 43,
+      "lines": 40,
       "complexity": 22,
       "nesting": 5
     },
@@ -440,12 +385,12 @@
       "nesting": 2
     },
     "popup/views/type-menu.js#moveMenuFocus": {
-      "lines": 29,
+      "lines": 21,
       "complexity": 18,
       "nesting": 2
     },
     "shared/item-types.js#subtitleOf": {
-      "lines": 24,
+      "lines": 23,
       "complexity": 31,
       "nesting": 1
     }

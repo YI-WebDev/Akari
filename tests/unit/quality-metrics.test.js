@@ -18,7 +18,24 @@ test('measureFunction: complexity counts branches, cases and logical operators, 
   // 1 + if + && + for + while + 2 cases + ?: = 8; the arrow's if is its own.
   assert.equal(m.complexity, 8);
   assert.equal(m.nesting, 2);
-  assert.equal(m.lines, 6);
+  assert.equal(m.lines, 5, 'six lines, less the one of the nested arrow');
+});
+
+test('measureFunction: a factory of small functions is short; its functions are measured on their own', () => {
+  const body = Array.from({ length: 30 }, (_, i) => `  function f${i}() {\n    return ${i};\n  }`).join('\n');
+  const m = measureFunction(fnOf(`function factory() {\n${body}\n  return {};\n}`));
+  assert.equal(m.lines, 3);
+});
+
+test('compare: a function that only moved is reported as moved, not as a new offender', () => {
+  const big = { lines: 90, complexity: 20, nesting: 2 };
+  const base = { totals: { functionsOverLines: 1, functionsOverComplexity: 1, functionsOverNesting: 0, emptyCatches: 0, duplicateWindows: 0, maxNesting: 2 }, offenders: { 'a.js#f': big } };
+  const now = { totals: base.totals, offenders: { 'b.js#f': big } };
+  const r = compare(now, base);
+  assert.deepEqual(r.worse, []);
+  assert.deepEqual(r.moved, ['a.js#f -> b.js#f']);
+  const changed = compare({ totals: base.totals, offenders: { 'b.js#f': { ...big, complexity: 21 } } }, base);
+  assert.equal(changed.verdict, 'worse', 'a moved function that also got worse is a new offender');
 });
 
 function tree(files) {

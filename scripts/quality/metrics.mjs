@@ -27,13 +27,20 @@ function nameOf(fn, parent) {
   return '(anonymous)';
 }
 
-/** Cyclomatic complexity and deepest nesting of one function, not counting nested functions. */
+/**
+ * Cyclomatic complexity, deepest nesting and length of one function, none of them counting nested functions:
+ * a factory that holds forty small functions is not one long function (lines = its own lines).
+ */
 export function measureFunction(fn) {
   let complexity = 1;
   let nesting = 0;
+  let nestedLines = 0;
   const visit = (node, depth) => {
     if (!node || typeof node.type !== 'string') return;
-    if (node !== fn && FUNCTION_TYPES.has(node.type)) return;
+    if (node !== fn && FUNCTION_TYPES.has(node.type)) {
+      nestedLines += node.loc.end.line - node.loc.start.line + 1;
+      return;
+    }
     if (BRANCHES.has(node.type)) complexity++;
     if (node.type === 'SwitchCase' && node.test) complexity++;
     if (node.type === 'LogicalExpression') complexity++;
@@ -47,7 +54,7 @@ export function measureFunction(fn) {
     }
   };
   visit(fn.body, 0);
-  return { complexity, nesting, lines: fn.loc.end.line - fn.loc.start.line + 1 };
+  return { complexity, nesting, lines: fn.loc.end.line - fn.loc.start.line + 1 - nestedLines };
 }
 
 export function measure({ dir = SRC, files = sourceFiles(dir) } = {}) {
@@ -112,8 +119,18 @@ export function compare(current, baseline) {
     if (current.totals[k] > baseline.totals[k]) worse.push(`${k}: ${baseline.totals[k]} -> ${current.totals[k]}`);
     else if (current.totals[k] < baseline.totals[k]) better.push(`${k}: ${baseline.totals[k]} -> ${current.totals[k]}`);
   }
+  // A function that moved (another file or name) keeps its numbers: pair it with the one that disappeared.
+  const same = (a, b) => a.lines === b.lines && a.complexity === b.complexity && a.nesting === b.nesting;
+  const gone = Object.entries(baseline.offenders).filter(([id]) => !current.offenders[id]);
+  const moved = [];
   for (const [id, m] of Object.entries(current.offenders)) {
     const before = baseline.offenders[id];
+    const from = before ? -1 : gone.findIndex(([, b]) => same(b, m));
+    if (from >= 0) {
+      moved.push(`${gone[from][0]} -> ${id}`);
+      gone.splice(from, 1);
+      continue;
+    }
     if (!before) {
       worse.push(`${id}: new function over a limit (lines ${m.lines}, complexity ${m.complexity}, nesting ${m.nesting}; limits ${LIMITS.functionLines}/${LIMITS.complexity}/${LIMITS.nesting})`);
       continue;
@@ -123,8 +140,8 @@ export function compare(current, baseline) {
       if (m[k] > before[k] && m[k] > limit) worse.push(`${id}: ${k} ${before[k]} -> ${m[k]}`);
     }
   }
-  for (const id of Object.keys(baseline.offenders)) if (!current.offenders[id]) better.push(`${id}: now within limits (or renamed)`);
-  return { worse, better, verdict: worse.length ? 'worse' : better.length ? 'better' : 'same' };
+  for (const [id] of gone) better.push(`${id}: now within limits`);
+  return { worse, better, moved, verdict: worse.length ? 'worse' : better.length || moved.length ? 'better' : 'same' };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -145,6 +162,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(JSON.stringify(current.totals));
     for (const w of result.worse) console.log('WORSE  ' + w);
     for (const b of result.better) console.log('better ' + b);
+    for (const m of result.moved) console.log('moved  ' + m);
     console.log(`metrics: ${result.verdict}${result.verdict === 'better' ? ' (run with --update to lower the baseline)' : ''}`);
   }
   if (result.verdict === 'worse') process.exitCode = 1;
