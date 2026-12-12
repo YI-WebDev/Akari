@@ -60,6 +60,8 @@ const CASES = [
   ['no-secret-in-logs', 'background/x.js', { 'background/x.js': 'export function f(masterPassword) { console.log(masterPassword); }\n' }],
   ['no-secret-in-logs', 'background/y.js', { 'background/y.js': 'export function f(s) { console.error("x", s.dek); }\n' }],
   ['globals', 'content/b.js', { 'content/b.js': 'window.__leak = 1;\n' }],
+  ['keyless', 'background/vault-items.js', { 'background/vault-items.js': 'export function createItemOperations({ ensureUnlocked }) { return ensureUnlocked; }\n' }],
+  ['keyless', 'background/vault-items.js', { 'lib/crypto.js': 'export const importDek = 1;\n', 'background/vault-items.js': "import { importDek } from '../lib/crypto.js';\nexport { importDek };\n" }],
   ['no-cycles', 'lib/a.js', { 'lib/a.js': "import { b } from './b.js';\nexport const a = b;\n", 'lib/b.js': "import { a } from './a.js';\nexport const b = a;\n" }],
 ];
 

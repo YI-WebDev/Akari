@@ -5,9 +5,9 @@
     "nesting": 4
   },
   "totals": {
-    "files": 123,
-    "codeLines": 20048,
-    "functions": 2734,
+    "files": 124,
+    "codeLines": 20069,
+    "functions": 2737,
     "functionsOverLines": 8,
     "functionsOverComplexity": 69,
     "functionsOverNesting": 16,
@@ -29,15 +29,15 @@
       "complexity": 17,
       "nesting": 1
     },
-    "background/vault-service.js#createVaultService": {
-      "lines": 127,
-      "complexity": 2,
-      "nesting": 1
-    },
-    "background/vault-service.js#(anonymous)~36": {
+    "background/vault-items.js#(anonymous)~2": {
       "lines": 25,
       "complexity": 19,
       "nesting": 3
+    },
+    "background/vault-service.js#createVaultService": {
+      "lines": 105,
+      "complexity": 2,
+      "nesting": 1
     },
     "content/autofill.js#(anonymous)": {
       "lines": 217,

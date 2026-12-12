@@ -1,12 +1,12 @@
 {
-  "wholeLinePct": 49.47,
-  "loadedLinePct": 95.36,
-  "loadedBranchPct": 88.68,
-  "loadedFunctionPct": 90.92,
-  "filesTotal": 123,
+  "wholeLinePct": 49.55,
+  "loadedLinePct": 95.37,
+  "loadedBranchPct": 88.73,
+  "loadedFunctionPct": 90.94,
+  "filesTotal": 124,
   "filesNotLoaded": 40,
   "byLayer": {
-    "background": 94.62,
+    "background": 94.7,
     "content": 18.5,
     "lib": 97.67,
     "offscreen": 0,

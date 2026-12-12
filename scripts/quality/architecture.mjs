@@ -28,6 +28,10 @@ export const SECRET_STORAGE_LITERALS = ['akari.vault', 'akari.session', 'akari.k
 /** Globals the content scripts and pages share on purpose (Akari Desktop reuses them; see API-CONTRACTS.md). */
 export const KNOWN_GLOBALS = ['__akariTheme', '__akariMenuView', '__akariShadowUi', '__akariAutofill', '__akariI18n'];
 
+/** Modules that work on vault data but must never reach the data key or the stored record (ADR 0004). */
+export const KEYLESS_MODULES = ['background/vault-items.js'];
+const KEY_HANDLES = ['dek', 'cache', 'ensureUnlocked', 'loadRecord', 'sealData', 'writeSessionDek', 'keepIfNeverLock', 'importDek', 'exportDek'];
+
 const SECRET_NAME = /^(password|passphrase|masterPassword|current|next|dek|key|rawKey|secret|privateKey|wrappedKey|keep)$/i;
 const UI_LAYERS = ['popup', 'passkey', 'offscreen', 'content'];
 
@@ -50,6 +54,7 @@ export function check({ dir = SRC, files = sourceFiles(dir) } = {}) {
       const to = layerOf(imp.target);
       if (layer in LAYERS && !LAYERS[layer].includes(to)) add('layer-imports', rel, imp.line, `${layer}/ may not import ${imp.target}`);
       if (layer === 'lib' && SHARED_WITH_SIDE_EFFECTS.includes(imp.target)) add('domain-pure', rel, imp.line, `lib/ is pure; ${imp.target} has side effects`);
+      if (KEYLESS_MODULES.includes(rel) && (KEY_MODULES.includes(imp.target) || imp.target === 'background/vault-service.js')) add('keyless', rel, imp.line, `${imp.target} gives access to keys`);
       if (layer !== 'background' && layer !== 'lib' && KEY_MODULES.includes(imp.target)) add('key-access', rel, imp.line, `only background/ may use ${imp.target}`);
       if (imp.target === 'popup/views/toast.js' && rel === 'popup/state.js') add('state-no-ui', rel, imp.line, 'state.js must not show UI (toast)');
     }
@@ -73,6 +78,9 @@ export function check({ dir = SRC, files = sourceFiles(dir) } = {}) {
           add('crypto-in-lib', rel, line, `${p}: WebCrypto calls belong in lib/ (or shared/bytes.js)`);
         }
         if (rel === 'popup/state.js' && p.split('.').length === 2 && p.startsWith('document.')) add('state-no-ui', rel, line, `state.js must not touch the DOM (${p})`);
+      }
+      if (n.type === 'Identifier' && KEYLESS_MODULES.includes(rel) && KEY_HANDLES.includes(n.name)) {
+        add('keyless', rel, line, `${n.name}: this module gets the data through unlocked() and mutateData() only`);
       }
       if (n.type === 'Identifier' && SECRET_STORAGE_NAMES.includes(n.name) && rel !== 'shared/storage-keys.js' && rel !== 'background/vault-service.js') {
         add('key-access', rel, line, `${n.name} is read and written only by background/vault-service.js`);
