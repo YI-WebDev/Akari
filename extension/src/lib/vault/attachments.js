@@ -2,7 +2,7 @@ import { utf8, toB64, fromB64, randomBytes } from '../../shared/bytes.js';
 import { ATTACHMENT_LIMITS } from '../../shared/messages.js';
 import { ATTACHMENT_KEY_PREFIX } from '../../shared/storage-keys.js';
 import { decodeBox } from '../crypto.js';
-import { invalid, isObject, clampTs } from './common.js';
+import { invalid, isObject, isInt, clampTs } from './common.js';
 
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MIME_RE = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/;
@@ -70,7 +70,7 @@ export async function decryptAttachment(keyB64, id, box) {
 const isValidMeta = (a) => isObject(a) && isAttachmentId(a.id)
   && typeof a.name === 'string' && a.name !== '' && cleanAttachmentName(a.name) === a.name && attachmentNameFits(a.name)
   && typeof a.mime === 'string' && cleanMime(a.mime) === a.mime
-  && Number.isInteger(a.size) && a.size >= 1 && a.size <= ATTACHMENT_LIMITS.fileBytes && isKey(a.key);
+  && isInt(a.size) && a.size >= 1 && a.size <= ATTACHMENT_LIMITS.fileBytes && isKey(a.key);
 
 export function normalizeAttachments(list, nowMs = Date.now()) {
   if (list === undefined) return { list: [], skipped: 0 };

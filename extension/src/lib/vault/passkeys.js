@@ -2,7 +2,7 @@ import { toB64url, fromB64url } from '../../shared/bytes.js';
 import { registrableDomain, isPublicSuffix, isIpAddress } from '../../shared/domain.js';
 import { encode as cborEncode } from '../cbor.js';
 import { COSE_ALG_ES256 } from '../webauthn.js';
-import { isObject, clampTs, lengthIn } from './common.js';
+import { isObject, isSafeInt, clampTs, lengthIn } from './common.js';
 
 const HOST_LIKE = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
 const optString = (v, max) => v == null || (typeof v === 'string' && v.length <= max);
@@ -15,7 +15,7 @@ export function normalizePasskey(pk, nowMs) {
     && lengthIn(pk.publicKey, 32, 1024)
     && pk.alg === COSE_ALG_ES256
     && typeof pk.rpId === 'string' && HOST_LIKE.test(pk.rpId)
-    && (pk.signCount == null || (Number.isSafeInteger(pk.signCount) && pk.signCount >= 0))
+    && (pk.signCount == null || (isSafeInt(pk.signCount) && pk.signCount >= 0))
     && optString(pk.userName, 256) && optString(pk.userDisplayName, 256)
     && Number.isFinite(pk.createdAt) && (pk.lastUsedAt == null || Number.isFinite(pk.lastUsedAt));
   if (!ok) return null;

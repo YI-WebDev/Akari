@@ -225,7 +225,7 @@ test('every item type through the real service worker: save, import dedupe, back
     const before = (await send('vault/getAll')).data.items.find((i) => i.id === ids.sshKey);
     assert.equal((await send('vault/deleteItem', { id: ids.sshKey })).ok, true);
     r = await send('vault/import', { json, masterPassword: MASTER });
-    assert.deepEqual(r, { ok: true, data: { count: 1, skippedAttachments: 0 } });
+    assert.deepEqual(r, { ok: true, data: { count: 1, skippedAttachments: 0, skippedItems: 0 } });
     assert.deepEqual((await send('vault/getAll')).data.items.find((i) => i.id === ids.sshKey), before);
     assert.deepEqual((await send('settings/get')).data, { ...settingsBefore, theme: 'auto', clipboardClearSeconds: 10 }, 'importing leaves the settings alone');
     assert.equal((await send('settings/set', { patch: settingsBefore })).ok, true);

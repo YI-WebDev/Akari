@@ -247,12 +247,12 @@
     const pending = new Map();
     let ready = false;
     let settle = null;
-    const settled = new Promise((resolve) => {
+    const settled = /** @type {Promise<void>} */ (new Promise((resolve) => {
       settle = () => {
         ready = true;
         resolve();
       };
-    });
+    }));
     const cap = setTimeout(settle, SIGHT_SETTLE_CAP_MS);
     let afterFirstLook = 0;
     const io = new IntersectionObserver(

@@ -4,10 +4,8 @@ import { estimateStrength } from '../lib/strength.js';
 import { passwordHealth, ISSUES, ACTION_ISSUES } from '../lib/health.js';
 import { typeOf, searchTextOf } from '../shared/item-types.js';
 import { t } from '../shared/i18n.js';
-import { platform } from '../shared/platform.js';
 import { groupIndex, normMap } from './views/format.js';
 import { compileQuery } from './search.js';
-import { toast, toastError } from './views/toast.js';
 
 export const S = {
   phase: 'boot',
@@ -378,28 +376,3 @@ export function mergeSaved(saved, prev) {
   return { ...base, passkeys: base.passkeys ?? prev?.passkeys ?? [] };
 }
 
-const COPY_LABEL = { user: 'ユーザー名', pass: 'パスワード', totp: '認証コード', gen: '生成したパスワード' };
-
-export async function copyText(field, value, { label = null, secret = null } = {}) {
-  const sensitive = secret ?? field !== 'user';
-  try {
-    await platform.copy(value, { secret: sensitive });
-  } catch {
-    toastError(t('コピーできませんでした'));
-    return false;
-  }
-  const secs = Number(S.settings.clipboardClearSeconds) || 0;
-  const done = t('copy.done', { label: label != null ? label : t(COPY_LABEL[field]) }, '{label}をコピーしました');
-  let sub = null;
-  if (sensitive && secs > 0) {
-    try {
-      await call(MSG.CLIPBOARD_SCHEDULE_CLEAR, { seconds: secs });
-      sub = t('{n}秒後にクリップボードから自動で消去します', { n: secs });
-    } catch {
-      toastError(done, t('自動消去を設定できませんでした'));
-      return true;
-    }
-  }
-  toast(done, sub);
-  return true;
-}

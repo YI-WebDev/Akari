@@ -16,6 +16,7 @@ import {
   encryptAttachment, decryptAttachment, attachmentsIn, attachmentIdsIn, attachmentBytesIn, MAX_BACKUP_CHARS, SETTING_RULES, cleanSettings,
   backupVersionFor, APP_LIMITS, cleanApp, sameApp, NO_PASSWORD, isPasswordless as isOpenRecord, createPasswordlessVault,
 } from '../lib/vault.js';
+import { isObject } from '../lib/vault/common.js';
 import { toCsv } from '../lib/export/csv.js';
 import { toBitwardenJson } from '../lib/export/bitwarden.js';
 import { cleanEmail } from '../shared/email.js';
@@ -40,7 +41,6 @@ const fail = (code, message) => new AkariError(code, message);
 // seal data into the record its key belongs to (SECURITY-INVARIANTS.md S-3): a rotation, a restore or
 // another writer that replaced the record makes every older session key unusable for writing.
 const keyGenerationOf = (record) => (record?.wrappedKey ? `${record.wrappedKey.iv}.${record.wrappedKey.ct}` : null);
-const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /**
  * Runs the functions given to it one at a time, in order. A failure is returned to its caller

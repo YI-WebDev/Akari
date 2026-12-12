@@ -1,6 +1,6 @@
 import { checkRecord, openVaultRecord } from './record.js';
 import { checkData } from './schema.js';
-import { invalid, isObject, isHue, clampTs, MAX_VAULT_ID_LENGTH } from './common.js';
+import { invalid, isObject, isInt, isHue, clampTs, MAX_VAULT_ID_LENGTH } from './common.js';
 import { makeItem, validateItem } from './items.js';
 import { normalizeAttachments } from './attachments.js';
 import { ATTACHMENT_LIMITS } from '../../shared/messages.js';
@@ -41,7 +41,7 @@ export function parseBackup(json) {
   } catch {
     throw invalid('Not an Akari backup file');
   }
-  if (!isObject(obj) || obj.format !== BACKUP_FORMAT || !Number.isInteger(obj.version) || obj.version < 1
+  if (!isObject(obj) || obj.format !== BACKUP_FORMAT || !isInt(obj.version) || obj.version < 1
     || (obj.attachments !== undefined && !isObject(obj.attachments))) {
     throw invalid('Not an Akari backup file');
   }

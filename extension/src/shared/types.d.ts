@@ -96,3 +96,36 @@ export interface StorageArea {
   set(items: Record<string, unknown>): Promise<void>;
   remove(keys: string | string[]): Promise<void>;
 }
+
+/**
+ * What a host gives the UI (shared/platform.js). The extension has its own; Akari Desktop injects one as
+ * globalThis.__akariPlatform before any module runs. Public contract: docs/architecture/API-CONTRACTS.md.
+ */
+export interface PlatformCaps {
+  autofill: boolean;
+  passkeyPage: boolean;
+  appFill: boolean;
+  captureQr: boolean;
+  startFromBackup: boolean;
+}
+export interface PlatformSettingsPage {
+  readonly name: string;
+  readonly desc: string;
+  open(container: HTMLElement): unknown;
+}
+export interface Platform {
+  kind: 'extension' | 'desktop';
+  can: Readonly<PlatformCaps>;
+  saveFile(name: string, blob: Blob): Promise<boolean>;
+  copy(value: string, opts?: { secret?: boolean }): Promise<void>;
+  captureQr?: () => Promise<string>;
+  startFromBackup?: (...args: any[]) => unknown;
+  settingsPage: PlatformSettingsPage | null;
+  lockNote(): string | null;
+}
+
+declare global {
+  // IntersectionObserver v2 (Chromium): visibility tracking, used against clickjacking in content/shadow-ui.js.
+  interface IntersectionObserverEntry { readonly isVisible?: boolean }
+  interface IntersectionObserverInit { trackVisibility?: boolean; delay?: number }
+}

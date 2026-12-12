@@ -4,7 +4,7 @@ import {
 } from '../../shared/item-types.js';
 import { t } from '../../shared/i18n.js';
 import {
-  S, emit, call, setSel, itemById, vaultById, strengthOf, reuseOf, isWeak, copyText, forSave, replaceItem, mergeSaved, errText,
+  S, emit, call, setSel, itemById, vaultById, strengthOf, reuseOf, isWeak, forSave, replaceItem, mergeSaved, errText,
   liveToken, live,
 } from '../state.js';
 import { h, clear, icon, copyGlyph, brLines } from './dom.js';
@@ -20,6 +20,7 @@ import { toast, toastError } from './toast.js';
 import { extraDetailRows } from './extra-fields.js';
 import { attachmentsDetail } from './attachments.js';
 import { appsDetail } from './apps.js';
+import { copyText } from '../controllers/clipboard.js';
 
 let view = null;
 

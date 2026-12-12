@@ -3,7 +3,7 @@ import {
   TYPE_IDS, typeOf, hasTemplate, isSecretKind, LIMITS, EXTRA_KINDS, isSecretExtraKind,
 } from '../../shared/item-types.js';
 import { parseOtpauthUri, normalizeSecret, isValidSecret } from '../totp.js';
-import { invalid, isObject, isHue, MAX_VAULT_ID_LENGTH } from './common.js';
+import { invalid, isObject, isInt, oneOf, isHue, MAX_VAULT_ID_LENGTH } from './common.js';
 import { normalizeAttachments, keepAttachments } from './attachments.js';
 import { checkApps, normalizeApps } from './apps.js';
 
@@ -94,7 +94,7 @@ function normalizeTotp(t, known = new Set()) {
   const label = t.label ?? '';
   if (!TOTP_ALGORITHMS.includes(algorithm)) throw invalid('Invalid totp algorithm');
   if (digits !== 6 && digits !== 8) throw invalid('Invalid totp digits');
-  if (!Number.isInteger(period) || period < 1 || period > TOTP_MAX_PERIOD) throw invalid('Invalid totp period');
+  if (!isInt(period) || period < 1 || period > TOTP_MAX_PERIOD) throw invalid('Invalid totp period');
   if (typeof issuer !== 'string' || issuer.length > TOTP_MAX_TEXT_LENGTH) throw invalid('Invalid totp issuer');
   if (typeof label !== 'string' || label.length > TOTP_MAX_TEXT_LENGTH) throw invalid('Invalid totp label');
   return { secret, algorithm, digits, period, issuer, label };
@@ -195,7 +195,7 @@ function normalizeExtra(list, known = new Set()) {
   for (const e of list) {
     if (!isObject(e) || typeof e.label !== 'string' || typeof e.value !== 'string'
       || (e.secret !== undefined && typeof e.secret !== 'boolean')
-      || (e.kind !== undefined && !EXTRA_KINDS.includes(e.kind))) throw invalid('Invalid extra field');
+      || (e.kind !== undefined && !oneOf(EXTRA_KINDS, e.kind))) throw invalid('Invalid extra field');
     const kind = e.kind ?? (e.secret === true ? 'hidden' : 'text');
     const label = e.label.trim();
     const raw = e.value.replace(/\r\n?/g, '\n');
@@ -217,7 +217,7 @@ export function validateItem(item, stored = null) {
   }
   const storedType = stored ? stored.type ?? 'login' : null;
   if (has('type')) {
-    if (!TYPE_IDS.includes(item.type)) throw invalid('Invalid type');
+    if (!oneOf(TYPE_IDS, item.type)) throw invalid('Invalid type');
     if (storedType && item.type !== storedType) throw invalid('Item type cannot change');
     out.type = item.type;
   }

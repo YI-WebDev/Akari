@@ -167,11 +167,11 @@
 
   function whenFocused() {
     if (document.hasFocus()) return Promise.resolve();
-    return new Promise((resolve) => {
+    return /** @type {Promise<void>} */ (new Promise((resolve) => {
       const done = () => { removeListener('focus', done); clearTimeoutRef(timer); resolve(); };
       const timer = setTimeoutRef(done, FOCUS_WAIT_MS);
       addListener('focus', done);
-    });
+    }));
   }
 
   const abortReason = (signal) => (signal.reason !== undefined ? signal.reason : new DOMExc('signal is aborted without reason', 'AbortError'));

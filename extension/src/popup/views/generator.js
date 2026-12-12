@@ -2,13 +2,14 @@ import { MSG } from '../../shared/messages.js';
 import { generatePassword } from '../../lib/generator.js';
 import { t } from '../../shared/i18n.js';
 import {
-  emit, call, itemById, copyText, forSave, replaceItem, mergeSaved, errText, liveToken, live,
+  emit, call, itemById, forSave, replaceItem, mergeSaved, errText, liveToken, live,
 } from '../state.js';
 import { h, clear, icon, copyGlyph, syncInert, keepFocus } from './dom.js';
 import { safeHttpUrl } from './format.js';
 import { scrambleWith, cancelScramble, spin } from './fx.js';
 import { setMeter } from './meter.js';
 import { toastError } from './toast.js';
+import { copyText } from '../controllers/clipboard.js';
 
 const KEY = 'akari.gen';
 const levelLabel = (lv) => t(['—', '弱い', '普通', '強い', '非常に強い'][lv]);
