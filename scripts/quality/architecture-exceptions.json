@@ -1,0 +1,10 @@
+[
+  {
+    "rule": "key-access",
+    "file": "popup/popup.js",
+    "match": "SESSION_KEY",
+    "reason": "The popup only watches chrome.storage.onChanged for the session key being removed, to close itself when the vault is locked from elsewhere (another window, auto-lock). It never reads or writes the key's value.",
+    "exit": "When the background announces locks over a port (Phase 3 follow-up in docs/quality/TECHNICAL-DEBT.md D-ARCH-1), the popup listens to that instead.",
+    "debt": "D-ARCH-1"
+  }
+]
