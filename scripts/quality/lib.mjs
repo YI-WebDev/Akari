@@ -1,6 +1,7 @@
 // Shared helpers for the quality scripts: list the source files, parse them, walk the AST.
 // Plain Node + espree (already used by ESLint); no other dependency.
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync, lstatSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as espree from 'espree';
@@ -118,4 +119,21 @@ export function readJson(file, fallback = null) {
     if (e.code === 'ENOENT') return fallback;
     throw e;
   }
+}
+
+/**
+ * The files git tracks plus untracked ones it does not ignore, as paths relative to the root: regular files only.
+ * A symlink (an untracked node_modules link in a worktree, say) or a tracked file deleted in the working tree is
+ * not content to scan, and reading it would crash the gate instead of reporting.
+ */
+export function gitFiles(root = ROOT) {
+  const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' });
+  return out.split('\0').filter((f) => {
+    if (!f) return false;
+    try {
+      return lstatSync(path.join(root, f)).isFile();
+    } catch {
+      return false; // listed by git but gone from the working tree: nothing to read
+    }
+  });
 }

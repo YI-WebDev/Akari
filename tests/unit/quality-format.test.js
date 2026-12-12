@@ -20,3 +20,26 @@ test('each hygiene rule fires', () => {
 test('a listed CRLF file may keep CRLF, but not trailing whitespace', () => {
   assert.deepEqual(rules('a;\r\nb; \r\n', 'extension/src/content/webauthn-page.js'), ['trailing-whitespace@2']);
 });
+
+test('gitFiles lists regular files only: an untracked symlink to a folder or a deleted tracked file is skipped', async () => {
+  const { gitFiles } = await import('../../scripts/quality/lib.mjs');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const p = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(p.join(os.tmpdir(), 'akari-gitfiles-'));
+  try {
+    const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
+    git('init', '-q');
+    fs.writeFileSync(p.join(dir, 'a.js'), 'x\n');
+    fs.writeFileSync(p.join(dir, 'gone.js'), 'x\n');
+    git('add', '.');
+    fs.rmSync(p.join(dir, 'gone.js'));
+    fs.mkdirSync(p.join(dir, 'real'));
+    fs.symlinkSync(p.join(dir, 'real'), p.join(dir, 'link'));
+    fs.writeFileSync(p.join(dir, 'new.md'), 'y\n');
+    assert.deepEqual(gitFiles(dir).sort(), ['a.js', 'new.md']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

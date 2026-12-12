@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Architecture rules, checked on the source (docs/architecture/ARCHITECTURE-RULES.md explains each one).
 // Usage: node scripts/quality/architecture.mjs [--json]   exits 1 on any violation or stale exception.
+import fs from 'node:fs';
 import path from 'node:path';
 import { SRC, ROOT, sourceFiles, load, importsOf, layerOf, isClassicScript, walk, memberPath, cycles, readJson } from './lib.mjs';
 
@@ -51,6 +52,8 @@ export function check({ dir = SRC, files = sourceFiles(dir) } = {}) {
     if (!(layer in LAYERS)) add('layer-unknown', rel, 1, `folder "${layer}" has no rule in LAYERS`);
     if (isClassicScript(rel) && imports.length) add('layer-imports', rel, imports[0].line, 'content scripts are classic scripts and import nothing');
     for (const imp of imports) {
+      // import-missing: a relative import of a file that does not exist (a typo the UI layers' tests may not load).
+      if (!fs.existsSync(path.join(dir, imp.target))) add('import-missing', rel, imp.line, `${imp.spec} does not exist`);
       const to = layerOf(imp.target);
       if (layer in LAYERS && !LAYERS[layer].includes(to)) add('layer-imports', rel, imp.line, `${layer}/ may not import ${imp.target}`);
       if (layer === 'lib' && SHARED_WITH_SIDE_EFFECTS.includes(imp.target)) add('domain-pure', rel, imp.line, `lib/ is pure; ${imp.target} has side effects`);

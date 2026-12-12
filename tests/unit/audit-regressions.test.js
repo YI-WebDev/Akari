@@ -227,6 +227,16 @@ const ACTIVE_TYPES = [
 ];
 const PASSIVE_TYPES = ['vault/status', 'vault/setup', 'vault/unlock', 'vault/lock', 'vault/getAttachment', 'settings/get', 'backup/status'];
 
+test('write and activity classification: one list in shared/messages.js, matching the decisions above', async () => {
+  const { VAULT_WRITES, USER_ACTIVITY } = await import('../../extension/src/shared/messages.js');
+  assert.deepEqual([...USER_ACTIVITY].sort(), [...ACTIVE_TYPES].sort());
+  for (const w of VAULT_WRITES) assert.ok(USER_ACTIVITY.includes(w), `${w}: a write is activity`);
+  // The audit found these three writes missing from the popup's "saving" list (P3-01).
+  for (const w of ['vault/linkApp', 'vault/unlinkApp', 'vault/pendingPassword']) assert.ok(VAULT_WRITES.includes(w), w);
+  const state = (await import('node:fs')).readFileSync(new URL('../../extension/src/popup/state.js', import.meta.url), 'utf8');
+  assert.match(state, /const WRITES = new Set\(VAULT_WRITES\);/, 'the popup uses the shared list');
+});
+
 test('activity classification: every vault-service handler is classified exactly once', async () => {
   const { makeService } = await import('./_vault-harness.js');
   const { svc } = makeService();

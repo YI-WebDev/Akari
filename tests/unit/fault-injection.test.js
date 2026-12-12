@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PW, fakeChrome, makeService, setupUnlocked } from './_vault-harness.js';
 import { VAULT_KEY, KEEP_KEY } from '../../extension/src/background/vault-service.js';
+import { SESSION_KEY } from '../../extension/src/shared/storage-keys.js';
 import { MSG, NEVER_LOCK } from '../../extension/src/shared/messages.js';
 import { openVaultRecord, NO_PASSWORD } from '../../extension/src/lib/vault/record.js';
 
@@ -94,5 +95,26 @@ test('setup: a vault record write that fails leaves no half-made vault behind', 
   if (st.initialized) {
     // If anything was written, it must open with the password the user chose.
     await ctx.call(MSG.VAULT_UNLOCK, { masterPassword: PW });
+  }
+});
+
+test('resume: a saved key that no longer opens the vault locks it and logs why, instead of failing silently', async () => {
+  const ctx = await setupUnlocked();
+  const warnings = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(' '));
+  try {
+    const { session } = ctx.chrome.storage;
+    const saved = (await session.get(SESSION_KEY))[SESSION_KEY];
+    await session.set({ [SESSION_KEY]: { ...saved, dek: Buffer.alloc(32, 7).toString('base64') } }); // not this vault's key
+    const restarted = makeService({ chrome: ctx.chrome });
+    assert.equal(await restarted.svc.isLocked(), true);
+    assert.equal((await session.get(SESSION_KEY))[SESSION_KEY], undefined, 'the useless key is dropped');
+    assert.ok(warnings.some((w) => w.includes('could not resume')), 'the reason is logged');
+    assert.ok(!warnings.some((w) => w.includes(Buffer.alloc(32, 7).toString('base64'))), 'the key is not logged');
+    await restarted.call(MSG.VAULT_UNLOCK, { masterPassword: PW });
+    assert.equal(await restarted.svc.isLocked(), false, 'the master password still opens it');
+  } finally {
+    console.warn = origWarn;
   }
 });

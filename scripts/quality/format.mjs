@@ -4,10 +4,9 @@
 //   no trailing whitespace · a final newline · LF line endings · no tab indentation in JS · no BOM
 // Files that are data (fixtures, vendored code) are skipped. Existing exceptions are in FORMAT_EXCEPTIONS.
 //   node scripts/quality/format.mjs [--json]
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { ROOT } from './lib.mjs';
+import { ROOT, gitFiles } from './lib.mjs';
 
 const TEXT = /\.(m?js|json|md|css|html|ya?ml|toml|rs|txt)$/i;
 const SKIP = [/^tests\/fixtures\//, /^extension\/src\/third_party\//, /^extension\/src\/shared\/psl-data\.js$/, /^node_modules\//, /(^|\/)package-lock\.json$/, /\.d\.ts$/];
@@ -34,8 +33,7 @@ export function checkText(text, file) {
 }
 
 function files() {
-  const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: ROOT, encoding: 'utf8' });
-  return out.split('\0').filter((f) => f && TEXT.test(f) && !SKIP.some((re) => re.test(f)));
+  return gitFiles().filter((f) => TEXT.test(f) && !SKIP.some((re) => re.test(f)));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

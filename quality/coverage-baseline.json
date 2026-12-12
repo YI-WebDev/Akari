@@ -1,18 +1,18 @@
 {
-  "wholeLinePct": 49.55,
-  "loadedLinePct": 95.37,
-  "loadedBranchPct": 88.73,
-  "loadedFunctionPct": 90.94,
+  "wholeLinePct": 49.65,
+  "loadedLinePct": 95.49,
+  "loadedBranchPct": 88.74,
+  "loadedFunctionPct": 91.02,
   "filesTotal": 124,
   "filesNotLoaded": 40,
   "byLayer": {
-    "background": 94.7,
+    "background": 95.23,
     "content": 18.5,
     "lib": 97.67,
     "offscreen": 0,
     "passkey": 0,
     "popup": 1.78,
-    "shared": 95.08
+    "shared": 95.13
   },
   "notLoaded": [
     "background/sw.js",

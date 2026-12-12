@@ -1,7 +1,7 @@
 import { register } from './router.js';
 import { AkariError } from '../shared/errors.js';
 import {
-  ERR, MSG, NEVER_LOCK, BACKUP_REMIND_DAYS, BACKUP_SNOOZE_DAYS, ATTACHMENT_LIMITS, DEFAULT_SETTINGS,
+  ERR, MSG, NEVER_LOCK, BACKUP_REMIND_DAYS, BACKUP_SNOOZE_DAYS, ATTACHMENT_LIMITS, DEFAULT_SETTINGS, USER_ACTIVITY,
 } from '../shared/messages.js';
 import { DAY_MS } from '../shared/time.js';
 import { applyLanguage } from './locale.js';
@@ -99,7 +99,10 @@ export function createVaultService({
       try {
         const dek = await importDek(fromB64(s.dek));
         c = { dek, data: await readVaultData(record, dek), passwordless: isOpenRecord(record), generation: keyGenerationOf(record) };
-      } catch {
+      } catch (e) {
+        // The saved key no longer opens the vault (or this version cannot read the data): stay locked, and say why.
+        // Unlocking reports the cause to the user (details.newer for newer data, SECURITY-INVARIANTS.md S-6).
+        console.warn('[akari] could not resume the unlocked session; the vault stays locked', e?.message);
         c = null;
       }
     }
@@ -680,13 +683,7 @@ export function createVaultService({
     [MSG.ACTIVITY_PING]: () => ({}),
   };
   /** @type {Set<string>} */
-  const ACTIVE = new Set([
-    MSG.VAULT_GET_ALL, MSG.VAULT_SAVE_ITEM, MSG.VAULT_DELETE_ITEM, MSG.VAULT_DELETE_ITEMS, MSG.VAULT_RESTORE_ITEMS, MSG.VAULT_PURGE_ITEMS,
-    MSG.VAULT_DELETE_PASSKEY, MSG.VAULT_LINK_APP, MSG.VAULT_UNLINK_APP, MSG.VAULT_PENDING_PASSWORD, MSG.VAULT_ADD_ATTACHMENT,
-    MSG.VAULT_CHANGE_PASSWORD, MSG.VAULT_REMOVE_PASSWORD, MSG.VAULT_EXPORT, MSG.VAULT_IMPORT, MSG.VAULT_IMPORT_ITEMS, MSG.VAULT_EXPORT_PLAIN,
-    MSG.VAULT_CREATE_VAULT, MSG.VAULT_UPDATE_VAULT, MSG.VAULT_DELETE_VAULT, MSG.VAULT_SET_DEFAULT_EMAIL, MSG.SETTINGS_SET, MSG.ACTIVITY_PING,
-    MSG.BACKUP_SNOOZE, MSG.BACKUP_RECORD,
-  ]);
+  const ACTIVE = new Set(USER_ACTIVITY);
   const handlers = {};
   for (const [type, fn] of Object.entries(table)) {
     handlers[type] = async (msg, sender) => {

@@ -1,12 +1,11 @@
 #!/usr/bin/env node
-// Secret scan over the files git tracks (or, with --staged, the files about to be committed).
+// Secret scan over the files git tracks, plus untracked files git does not ignore.
 // Finds the shapes of real credentials; test fixtures that need credential-shaped data are listed in
 // scripts/quality/secrets-allowlist.json with the reason. Prints the file, line and kind, never the value.
 //   node scripts/quality/secrets.mjs [--json]
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { ROOT, readJson } from './lib.mjs';
+import { ROOT, readJson, gitFiles } from './lib.mjs';
 
 export const PATTERNS = [
   { kind: 'private-key', re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/ },
@@ -46,8 +45,7 @@ export function applyAllowlist(hits, allow) {
 }
 
 function trackedFiles() {
-  const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: ROOT, encoding: 'utf8' });
-  return out.split('\0').filter(Boolean).filter((f) => !BINARY.test(f) && !f.startsWith('node_modules/'));
+  return gitFiles().filter((f) => !BINARY.test(f) && !f.startsWith('node_modules/'));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
