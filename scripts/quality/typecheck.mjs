@@ -5,16 +5,17 @@
 import { execFileSync } from 'node:child_process';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { ROOT, readJson } from './lib.mjs';
+import { ROOT, isMain, readBaseline } from './lib.mjs';
 
 export const BASELINE_FILE = path.join(ROOT, 'quality/typecheck-baseline.json');
 
-/** Errors per file from `tsc --pretty false` output. Lines that are not "file(l,c): error TSn:" are ignored. */
+/** Errors per file from `tsc --pretty false`. Project-level errors invalidate the measurement. */
 export function parseTsc(output) {
   const perFile = {};
   for (const line of output.split('\n')) {
     const m = /^(.+?)\(\d+,\d+\): error TS\d+:/.exec(line.trim());
     if (m) perFile[m[1].replaceAll('\\', '/')] = (perFile[m[1].replaceAll('\\', '/')] || 0) + 1;
+    else if (/\berror TS\d+:/.test(line)) throw new Error(line.trim());
   }
   return perFile;
 }
@@ -36,17 +37,24 @@ export function compare(current, baseline) {
 function runTsc() {
   const bin = path.join(ROOT, 'node_modules/typescript/bin/tsc');
   try {
-    return execFileSync(process.execPath, [bin, '-p', ROOT, '--pretty', 'false'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    return execFileSync(process.execPath, [bin, '-p', ROOT, '--pretty', 'false', '--locale', 'en'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   } catch (e) {
     if (typeof e.stdout === 'string' && e.stdout.includes('error TS')) return e.stdout;
     throw e;
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   const current = parseTsc(runTsc());
-  const baseline = readJson(BASELINE_FILE, null) || {};
-  const first = !baseline.perFile;
+  const saved = readBaseline(BASELINE_FILE);
+  if (saved) {
+    const counts = Object.values(saved.perFile ?? {});
+    if (!saved.perFile || typeof saved.perFile !== 'object' || Array.isArray(saved.perFile)
+        || !Number.isSafeInteger(saved.total) || counts.some((n) => !Number.isSafeInteger(n) || n < 0)
+        || counts.reduce((total, n) => total + n, 0) !== saved.total) throw new Error('Invalid typecheck baseline');
+  }
+  const first = !saved;
+  const baseline = saved || {};
   const result = compare(current, baseline.perFile || {});
   const total = Object.values(current).reduce((a, n) => a + n, 0);
   if (process.argv.includes('--update')) {

@@ -1,4 +1,5 @@
 export default {
+  'settings.removalCommitted': 'The vault will no longer lock. Reopen it to check its status.',
   '設定': 'Settings',
   'vaults.title': 'Vaults',
   'インポート': 'Import',

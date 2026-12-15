@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { ROOT, SRC, sourceFiles, readJson } from './lib.mjs';
+import { ROOT, SRC, sourceFiles, isMain, readBaseline } from './lib.mjs';
 
 export const BASELINE_FILE = path.join(ROOT, 'quality/coverage-baseline.json');
 /** How far the whole-code line coverage may drop (percentage points) before the gate fails: rounding noise only. */
@@ -22,10 +22,10 @@ export function parseLcov(text, root = ROOT) {
     if (line.startsWith('SF:')) {
       const abs = path.resolve(root, line.slice(3));
       const rel = path.relative(SRC, abs).split(path.sep).join('/');
-      cur = rel.startsWith('..') ? null : (out[rel] = { lines: [0, 0], branches: [0, 0], functions: [0, 0] });
+      cur = rel.startsWith('..') ? null : (out[rel] = { lines: [NaN, NaN], branches: [0, 0], functions: [0, 0] });
     } else if (cur) {
       const [k, v] = line.split(':');
-      const n = Number(v);
+      const n = v?.trim() ? Number(v) : NaN;
       if (k === 'LH') cur.lines[0] = n;
       else if (k === 'LF') cur.lines[1] = n;
       else if (k === 'BRH') cur.branches[0] = n;
@@ -90,7 +90,8 @@ function runUnitTests() {
   const file = path.join(dir, 'lcov.info');
   try {
     execFileSync(process.execPath, [
-      '--test', '--experimental-test-coverage',
+      // Instrumentation is CPU-intensive. Keep the time-bounded importer tests out of large worker bursts.
+      '--test', '--test-concurrency=2', '--experimental-test-coverage',
       '--test-coverage-include=extension/src/**', '--test-coverage-exclude=extension/src/third_party/**',
       '--test-reporter=spec', '--test-reporter-destination=stdout',
       '--test-reporter=lcov', `--test-reporter-destination=${file}`,
@@ -102,11 +103,17 @@ function runUnitTests() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
+  const baseline = readBaseline(BASELINE_FILE);
+  if (baseline && (!Number.isFinite(baseline.wholeLinePct) || !Number.isInteger(baseline.filesNotLoaded))) throw new Error('Invalid coverage baseline');
   const at = process.argv.indexOf('--lcov');
   const lcov = at > 0 ? readFileSync(process.argv[at + 1], 'utf8') : runUnitTests();
-  const current = summarise(parseLcov(lcov), sourceFiles());
-  const baseline = readJson(BASELINE_FILE);
+  const perFile = parseLcov(lcov);
+  for (const { lines: [hit, found] } of Object.values(perFile)) {
+    if (!Number.isSafeInteger(hit) || !Number.isSafeInteger(found) || hit < 0 || hit > found || found < 1) throw new Error('Invalid LCOV line counts');
+  }
+  const current = summarise(perFile, sourceFiles());
+  if (!Number.isFinite(current.wholeLinePct) || current.filesNotLoaded === current.filesTotal) throw new Error('Missing or invalid coverage data');
   const result = compare(current, baseline);
   if (process.argv.includes('--update')) {
     if (result.verdict === 'worse') {

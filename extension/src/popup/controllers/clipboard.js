@@ -9,7 +9,7 @@ import { toast, toastError } from '../views/toast.js';
 
 const COPY_LABEL = { user: 'ユーザー名', pass: 'パスワード', totp: '認証コード', gen: '生成したパスワード' };
 
-export async function copyText(field, value, { label = null, secret = null } = {}) {
+export async function copyText(field, value, { label = null, secret = null, success = null } = {}) {
   const sensitive = secret ?? field !== 'user';
   try {
     await platform.copy(value, { secret: sensitive });
@@ -29,6 +29,6 @@ export async function copyText(field, value, { label = null, secret = null } = {
       return true;
     }
   }
-  toast(done, sub);
+  toast(success?.title ?? done, success?.sub ?? sub);
   return true;
 }

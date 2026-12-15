@@ -371,6 +371,18 @@ test('autofill/confirmSave: update changes the password and passwordUpdatedAt on
   assert.equal(it.username, 'alice');
 });
 
+test('autofill/confirmSave: an old save bar cannot overwrite the password edited elsewhere', async () => {
+  const { svc, vault } = setup();
+  const page = sender('https://github.com/login');
+  await svc.offerSave({ username: 'alice', password: 'offered' }, page);
+  const current = vault.state.data.items[0];
+  current.password = 'newer';
+  current.updatedAt++;
+  await rejectsWith(svc.confirmSave({ decision: 'save' }, page), 'CONFLICT');
+  assert.equal(vault.state.data.items[0].password, 'newer');
+  assert.equal((await svc.pageMatches({}, page)).pendingSave, undefined);
+});
+
 test('autofill/confirmSave: dismiss clears the candidate without saving', async () => {
   const { svc, vault } = setup();
   await svc.offerSave({ username: 'mallory', password: 's3cret' }, sender('https://github.com/login'));

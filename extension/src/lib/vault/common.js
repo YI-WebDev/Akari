@@ -33,6 +33,19 @@ export const isBox = (b) => isObject(b) && typeof b.iv === 'string' && typeof b.
 
 export const clampTs = (v, fallback, nowMs) => (Number.isFinite(v) ? Math.min(Math.max(v, 0), nowMs) : fallback);
 
+// updatedAt doubles as the edit version. Wall clocks may repeat a tick or go backwards.
+/** @param {{updatedAt?: number}} item @param {number} nowMs */
+export function nextUpdatedAt(item, nowMs) {
+  return isFiniteNumber(item.updatedAt) ? Math.max(nowMs, item.updatedAt + 1) : nowMs;
+}
+
+/** @param {{updatedAt?: number} | null} item @param {unknown} expected */
+export function checkItemVersion(item, expected) {
+  if (expected === undefined) return; // Older callers do not send a version.
+  if (!isFiniteNumber(expected)) throw invalid('expectedUpdatedAt must be a number');
+  if (item && item.updatedAt !== expected) throw new AkariError(ERR.CONFLICT, 'Item changed since it was read');
+}
+
 const B64URL = /^[A-Za-z0-9_-]+$/;
 function b64urlLength(v) {
   if (typeof v !== 'string' || !B64URL.test(v)) return -1;

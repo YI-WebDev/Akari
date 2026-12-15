@@ -40,7 +40,7 @@ Akari と Akari Desktop が **どんな変更の後でも守らなければな�
 
 - `vault-service.js` はキャッシュした DEK の世代（`wrappedKey` の `iv.ct`）を覚え、書き込み直前に保存されている記録と比べる。
   パスワード変更・バックアップ復元・別ウィンドウでの変更で記録が入れ替わっていたら、古い鍵で封をせずに失敗させる。
-- 書き込みはすべて 1 本の直列キュー（`runWrite` / `runAuth` / `runSettings` / `runBackup`）を通る（ADR 0005）。
+- 保管庫の更新は `runWrite` で直列化する。鍵が同じでも古い版で書かないよう `data.iv` も照合する。認証・設定・セッション・バックアップ通知には別々のキューがある（ADR 0005）。
 - **仕組み**: `tests/unit/fault-injection.test.js`「mutateData refuses to seal data with a key that does not open the stored record」。
 
 ## S-4 パスワード変更は途中で失敗しても開ける
@@ -53,11 +53,13 @@ Akari と Akari Desktop が **どんな変更の後でも守らなければな�
 ## S-5 ロックしたら鍵が残らない
 
 - ロックは `akari.session` と `akari.keep` を消す。消せなかったら成功を装わずにエラーを返す。
-- Desktop: `keep.bin` を消せなければ `revoked` フラグを立て、以後 `get()` は鍵を返さず、削除を再試行する
-  （`Akari-Desktop/crates/akari-store/src/keep.rs`）。
+- ロック時点で古い処理からの鍵の復元を拒む。削除できない値には `null` の書き込みも試み、失敗を画面に伝えて再試行を予約する。解除時は自動ロックの設定を先に済ませる。
+- Chrome では後処理専用の繰り返しアラームを使う。予約がある間は保存済みの鍵で復帰せず、鍵の削除が済むか、認証に成功して鍵を更新するまで予約を保持する。
+- ロック画面から一覧を開く直前にも状態を確かめる。確認に失敗し続けた場合はデータを表示せず、解除状態が続いている可能性を伝える。
+- 対応する Desktop では `keep.bin` の削除に失敗すると、鍵を含まない `keep.revoked` を残す。印がある間は再起動後も鍵を返さず、削除を再試行する（`Akari-Desktop/crates/akari-store/src/keep.rs`）。
 - **仕組み**: `fault-injection.test.js`「lock: a kept key that cannot be removed is reported, not hidden」、
   `vault-service.test.js`「SW restart resumes from the session DEK; lock clears it」、Desktop の `keep.rs` のテスト。
-- **残るリスク**: Desktop でアプリを再起動すると `revoked` は失われ、消せなかった `keep.bin` で再び開ける（D-DESK-1）。
+- **残るリスク**: 保存領域が削除と失効の書き込みを両方拒むと、再起動後まで失効を保証できない。旧版の Desktop も印を認識しない（D-DESK-1、復旧手順 C）。
 
 ## S-6 読めないデータ・失敗を黙って捨てない
 
@@ -77,7 +79,7 @@ Akari と Akari Desktop が **どんな変更の後でも守らなければな�
 - 閉じた Shadow DOM に作り、IntersectionObserver v2 で一定時間「覆われずに見えている」ときだけ入力を受ける。
 - キーの押しっぱなし（`e.repeat`）では確定しない。見えていない間に押され始めたキーの後に来る、
   キー由来のクリック（`detail === 0`）も受けない（keyjacking 対策）。
-- **仕組み**: `tests/unit/keyjacking.test.js`（5 件）。
+- **仕組み**: `tests/unit/keyjacking.test.js`。カード外でキーを放した場合や、複数の可視性通知が一緒に届いた場合も検査する。
 
 ## S-9 保存領域は content script から閉じる
 

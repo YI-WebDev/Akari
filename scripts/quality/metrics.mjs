@@ -7,7 +7,7 @@
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { ROOT, SRC, sourceFiles, load, walk, readJson } from './lib.mjs';
+import { ROOT, SRC, sourceFiles, load, walk, isMain, readBaseline, RATCHETED } from './lib.mjs';
 
 export const LIMITS = { functionLines: 80, complexity: 15, nesting: 4 };
 export const BASELINE_FILE = path.join(ROOT, 'quality/metrics-baseline.json');
@@ -97,10 +97,10 @@ export function measure({ dir = SRC, files = sourceFiles(dir) } = {}) {
     functionsOverLines: functions.filter((f) => f.lines > LIMITS.functionLines).length,
     functionsOverComplexity: functions.filter((f) => f.complexity > LIMITS.complexity).length,
     functionsOverNesting: functions.filter((f) => f.nesting > LIMITS.nesting).length,
-    maxComplexity: Math.max(...functions.map((f) => f.complexity)),
-    maxNesting: Math.max(...functions.map((f) => f.nesting)),
-    maxFunctionLines: Math.max(...functions.map((f) => f.lines)),
-    maxFileLines: Math.max(...Object.values(perFile).map((f) => f.lines)),
+    maxComplexity: Math.max(0, ...functions.map((f) => f.complexity)),
+    maxNesting: Math.max(0, ...functions.map((f) => f.nesting)),
+    maxFunctionLines: Math.max(0, ...functions.map((f) => f.lines)),
+    maxFileLines: Math.max(0, ...Object.values(perFile).map((f) => f.lines)),
     emptyCatches,
     duplicateWindows,
   };
@@ -108,8 +108,7 @@ export function measure({ dir = SRC, files = sourceFiles(dir) } = {}) {
   return { totals, offenders, perFile };
 }
 
-/** Totals that may only go down (or stay). files/codeLines/functions are size, not quality, and are only reported. */
-export const RATCHETED = ['functionsOverLines', 'functionsOverComplexity', 'functionsOverNesting', 'emptyCatches', 'duplicateWindows', 'maxNesting'];
+export { RATCHETED };
 
 export function compare(current, baseline) {
   const worse = [];
@@ -144,9 +143,17 @@ export function compare(current, baseline) {
   return { worse, better, moved, verdict: worse.length ? 'worse' : better.length || moved.length ? 'better' : 'same' };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   const current = measure();
-  const baseline = readJson(BASELINE_FILE);
+  const baseline = readBaseline(BASELINE_FILE);
+  if (baseline) {
+    const count = (n) => Number.isSafeInteger(n) && n >= 0;
+    const { totals, offenders } = baseline;
+    if (RATCHETED.some((k) => !count(totals?.[k])) || !offenders || typeof offenders !== 'object' || Array.isArray(offenders)
+        || Object.values(offenders).some((m) => !count(m?.lines) || !count(m?.complexity) || !count(m?.nesting))) {
+      throw new Error('Invalid metrics baseline');
+    }
+  }
   const result = compare(current, baseline);
   if (process.argv.includes('--update')) {
     if (result.verdict === 'worse') {

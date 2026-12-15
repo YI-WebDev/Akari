@@ -35,11 +35,11 @@ P0 0 件、P1 2 件、P2 10 件、P3 16 件。点数 65.5 / 100。修正の対�
 |---|---|---|---|
 | JS テスト（Linux） | 73 / 74（1 件は Windows 専用） | 79 / 80（同じ 1 件） | `npm test` |
 | JS テスト（Windows） | 未測定 | CI で全件 | Windows CI |
-| Rust テスト | 209 通過 | akari-store 41、akari-appfill 169、ほか（Windows CI で全体） | `cargo test` |
+| Rust テスト | 209 通過 | 79d186a の Windows CI では akari-appfill 単体 169 通過、Win32 結合 7 通過・22 失敗・4 除外 | `cargo test` |
 | clippy（Windows ターゲット） | 0 警告 | 0 警告 | `cargo clippy --target x86_64-pc-windows-msvc` |
 | rustfmt | 859 か所の差 | 0（`rustfmt.toml` を足して整形） | `cargo fmt --check` |
 | cargo audit | 未測定（実行すると脆弱性 4 件） | 脆弱性 0 件、許可した警告 6 件（D-DEP-1） | `cargo audit` |
 | npm audit | 0 件 | 0 件 | `npm audit` |
 | 公開 API の契約テスト | なし | 6 件 | `Akari-Desktop/tests/unit/akari-contract.test.mjs` |
-| Windows のリリースビルド | 未測定 | CI で通過 | Windows CI |
+| Windows のリリースビルド | 未測定 | [79d186a の CI](https://github.com/YI-WebDev/Akari-Desktop/actions/runs/48972443361) では結合テストで停止し未実施 | Windows CI |
 | 実機の結合テスト（Windows の UI 操作） | 未測定 | 未測定 | — |

@@ -19,9 +19,17 @@ export function normalizeSecret(str) {
  * @param {unknown} str
  */
 export function isValidSecret(str) {
-  const s = normalizeSecret(str);
-  if (s.length < MIN_SECRET_CHARS || s.length > MAX_SECRET_CHARS || /[^A-Z2-7]/.test(s)) return false;
-  return !CHAR_COUNTS_THAT_LEAVE_PARTIAL_BYTE.includes(s.length % 8);
+  return validBase32(normalizeSecret(str));
+}
+
+function validBase32(s, { partial = false, long = false } = {}) {
+  if (s.length < MIN_SECRET_CHARS || (!long && s.length > MAX_SECRET_CHARS) || /[^A-Z2-7]/.test(s)) return false;
+  return partial || !CHAR_COUNTS_THAT_LEAVE_PARTIAL_BYTE.includes(s.length % 8);
+}
+
+// Older records allowed partial bytes in raw Base32, but only trailing padding.
+export function isLegacyStoredSecret(str) {
+  return typeof str === 'string' && validBase32(str.replace(/[\s-]/g, '').replace(/=+$/, '').toUpperCase(), { partial: true });
 }
 
 export function base32Decode(str) {
@@ -67,7 +75,7 @@ function algorithmOf(name) {
   return key;
 }
 
-export function parseOtpauthUri(uri) {
+export function parseOtpauthUri(uri, { stored = false } = {}) {
   let url;
   try {
     url = new URL(String(uri ?? '').trim());
@@ -82,7 +90,8 @@ export function parseOtpauthUri(uri) {
   const params = url.searchParams;
   const secret = normalizeSecret(params.get('secret'));
   if (!secret) throw new Error(t('URI に秘密鍵（secret）が含まれていません'));
-  if (!isValidSecret(secret)) throw new Error(t('秘密鍵の形式が正しくありません'));
+  // The old URI parser required whole bytes but did not cap the secret in an existing extra field.
+  if (!validBase32(secret, { long: stored })) throw new Error(t('秘密鍵の形式が正しくありません'));
 
   let label = '';
   try {

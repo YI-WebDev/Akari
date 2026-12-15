@@ -44,7 +44,7 @@ export function fakeChrome({ local = fakeArea(), session = fakeArea() } = {}) {
       async clear(name) { return alarms.delete(name); },
       onAlarm: { addListener: (fn) => listeners.push(fn) },
       async fire(name) {
-        alarms.delete(name);
+        if (!alarms.get(name)?.periodInMinutes) alarms.delete(name);
         for (const fn of listeners) await fn({ name });
       },
     },

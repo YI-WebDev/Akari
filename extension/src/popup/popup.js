@@ -5,7 +5,7 @@ import { t } from '../shared/i18n.js';
 import { useLanguage } from '../shared/locale.js';
 import {
   S, on, emit, call, errText, saveUi, setItems, replaceItem, removeItems, addItems, clearSecrets, itemById, visibleItems, ensureSel,
-  liveToken, live, setPhase, endEpoch, setSettings, setVaults, setDefaultEmail, setVaultFilter, setListView, setSort, setSearch,
+  liveToken, live, openingWarning, incompleteLockText, setPhase, endEpoch, setSettings, setVaults, setDefaultEmail, setVaultFilter, setListView, setSort, setSearch,
   setSiteQuery, setAutofill, setSel, setTrash, vaultById, defaultVaults, setPasswordless,
 } from './state.js';
 import { clear } from './views/dom.js';
@@ -51,7 +51,7 @@ async function loadSettings() {
 
 async function loadData(onDecrypted) {
   const token = S.epoch;
-  const data = await call(MSG.VAULT_GET_ALL);
+  const [data] = await Promise.all([call(MSG.VAULT_GET_ALL), loadSettings()]);
   if (S.epoch !== token) throw new Error('locked meanwhile');
   onDecrypted?.(Array.isArray(data?.vaults) && data.vaults.length ? data.vaults : defaultVaults());
   return applyData(data);
@@ -106,23 +106,56 @@ function enterMain({ animate = true } = {}) {
 }
 
 let statusTimer = 0;
+
+function warnIncompleteLock() {
+  const warning = incompleteLockText();
+  setGateStatus(warning, { err: true });
+  toastError(t('ロックできませんでした'), warning);
+}
+
+async function checkSession(removed = false) {
+  const token = liveToken();
+  try {
+    const st = await send(MSG.VAULT_STATUS);
+    if (!live(token)) return;
+    const changed = S.passwordless !== (st.passwordless === true);
+    showPasswordless(st.passwordless === true);
+    if (st.locked) {
+      await lockNow({ remote: true });
+      if (st.lockFailed) warnIncompleteLock();
+    }
+    if (changed) {
+      await loadSettings();
+      emit('passwordModeSynced');
+    }
+  } catch {
+    // Poll again on transient errors. If the key disappeared, hide the vault immediately.
+    if (removed && live(token)) {
+      showPasswordless(false);
+      await lockNow({ remote: true });
+    }
+  }
+}
+
 function startStatusPoll() {
   clearInterval(statusTimer);
   statusTimer = setInterval(async () => {
     if (S.phase !== 'main') return;
-    try {
-      const st = await send(MSG.VAULT_STATUS);
-      if (st?.locked) lockNow({ remote: true });
-    } catch { /* the next poll, or the session watcher, checks again */ }
+    await checkSession();
   }, STATUS_POLL_MS);
 }
 
 function watchSession() {
   chrome.storage?.onChanged?.addListener((changes, area) => {
-    if (area !== 'session' || S.phase !== 'main') return;
+    if (area !== 'session') return;
     const c = changes[SESSION_KEY];
-    if (!c || c.newValue !== undefined) return;
-    send(MSG.VAULT_STATUS).then((st) => { if (st?.locked) lockNow({ remote: true }); }, () => lockNow({ remote: true }));
+    if (!c || c.newValue != null) return;
+    if (S.phase !== 'main') {
+      endEpoch();
+      clearSecrets();
+      return;
+    }
+    checkSession(true);
   });
 }
 
@@ -152,7 +185,10 @@ async function lockService() {
   }
   try {
     const st = await send(MSG.VAULT_STATUS);
-    if (st?.locked) return;
+    if (st?.locked) {
+      if (st.lockFailed) warnIncompleteLock();
+      return;
+    }
   } catch { /* reported to the user just below */ }
   setGateStatus(t('ロックできませんでした。保管庫はまだひらいています'), { err: true });
   toastError(t('ロックできませんでした'), t('もう一度ロックしてください'));
@@ -341,6 +377,16 @@ function wire() {
 
   on('locked', () => lockNow({ remote: true }));
   on('passwordlessChanged', showPasswordless);
+  on('passwordCommitted', async () => {
+    showPasswordless(false);
+    if (S.phase === 'main') await lockNow({ remote: true });
+    await loadSettings();
+    emit('passwordModeSynced');
+    if (S.phase === 'locked') {
+      showGate('lock');
+      setGateStatus(t('lock.passwordCommitted', null, '変更は保存されました。新しいマスターパスワードで解除してください'), { err: true });
+    }
+  });
   on('select', (id) => select(id));
   on('pick', (id, opts) => pick(id, opts));
   on('picked', () => { if (S.picking) { resetPicker(); renderPicker(); } });
@@ -377,7 +423,6 @@ function wire() {
     setSel(id);
     renderList();
     renderDetail({ animate: true });
-    toast(t('新しいパスワードを保留してコピーしました'), t('サイトで変更してから「確定」を押してください'));
   });
   on('passwordUpdated', (id, info) => {
     if (S.phase !== 'main') return;
@@ -474,17 +519,27 @@ async function boot() {
     setPhase('locked');
     app.dataset.phase = 'locked';
     showGate('lock', { instant: true });
+    if (status.lockFailed) warnIncompleteLock();
     return;
   }
+  let warning;
   try {
+    const token = liveToken();
     await loadAll();
-    enterMain({ animate: true });
-    reopenAfterLanguage();
+    warning = await openingWarning(token);
+    if (!warning) {
+      enterMain({ animate: true });
+      reopenAfterLanguage();
+      return;
+    }
   } catch {
-    setPhase('locked');
-    app.dataset.phase = 'locked';
-    showGate('lock', { instant: true });
+    warning = t('保管庫を読み込めませんでした');
   }
+  endEpoch();
+  clearSecrets();
+  app.dataset.phase = 'locked';
+  showGate('lock', { instant: true });
+  setGateStatus(warning, { err: true });
 }
 
 boot();

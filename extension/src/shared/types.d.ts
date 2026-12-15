@@ -15,7 +15,7 @@ export type MessageType = (typeof MSG)[keyof typeof MSG];
 /** The answer of every message handler, as router.js sends it. */
 export type MessageResponse<T = unknown> =
   | { ok: true; data: T }
-  | { ok: false; error: { code: ErrorCode; message: string } };
+  | { ok: false; error: { code: ErrorCode; message: string; details?: import('./errors').ErrorDetails } };
 
 /** Who may send a message (router.js register's `from`). */
 export type SenderKind = 'extension' | 'content';
@@ -26,7 +26,7 @@ export interface Box {
   ct: string;
 }
 
-/** The stored vault (storage key `vault`). Only `version: 1` exists. */
+/** The stored vault (storage key `akari.vault`). Only `version: 1` exists. */
 export interface VaultRecord {
   version: 1;
   kdf: { name: 'PBKDF2'; hash: 'SHA-256'; iterations: number; salt: string };
@@ -78,6 +78,8 @@ export interface UnlockedSession {
   dek: CryptoKey;
   data: VaultData;
   passwordless: boolean;
+  generation: string;
+  revision: string;
 }
 
 /** An Akari backup file (lib/vault/backup.js). */
@@ -92,10 +94,16 @@ export interface BackupFile {
 
 /** chrome.storage.local / session as the vault service uses them (the desktop shim implements the same). */
 export interface StorageArea {
-  get(keys?: string | string[] | null): Promise<Record<string, unknown>>;
+  get(keys: string | string[]): Promise<Record<string, unknown>>;
   set(items: Record<string, unknown>): Promise<void>;
   remove(keys: string | string[]): Promise<void>;
 }
+
+/** Desktop implements getKeys for local only. Older Chrome uses get(null) as its fallback. */
+export type LocalStorageArea = StorageArea & (
+  | { getKeys(): Promise<string[]> }
+  | { getKeys?: undefined; get(keys: null): Promise<Record<string, unknown>> }
+);
 
 /**
  * What a host gives the UI (shared/platform.js). The extension has its own; Akari Desktop injects one as

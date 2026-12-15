@@ -24,11 +24,13 @@ static ジョブの結果は `quality-report.json`（成果物、90 日保存）
 ## Akari Desktop（同じ方針。詳細は Desktop の docs/quality/QUALITY-GATES.md）
 
 Windows で JS テスト、`vendor/akari` の固定の確認、`cargo fmt --check`、`clippy -D warnings`、`cargo test`、
-リリースビルド、`npm audit`、`cargo audit`。Akari の main との互換性は週 1 回の参考ジョブで確かめます。
+リリースビルド、`npm audit`、`cargo audit`。Akari の main との互換性は変更時と週 1 回の参考ジョブで確かめます。
 
 ## ゲートが本当に効くことの確認
 
 各検査スクリプトには「わざと違反したコードを検出する」単体テストがあります（`tests/unit/quality-*.test.js`）。
+`quality-cli.test.js` は空白や日本語を含むパスからも起動し、測定失敗、基準値の欠損、空の結果などで失敗することを確かめます。
+単体テストとカバレッジ測定のファイル並列数は 2 に揃え、時間制限のある入力テストでの負荷のばらつきを抑えます。
 さらに作業中に、実際のコードに違反を入れてゲートが落ちることを確かめました（FINAL-ASSESSMENT.md「ゲートの訓練」）。
 
 ## ブランチ保護（推奨設定。**未適用**）

@@ -5,7 +5,8 @@
 //   node scripts/quality/secrets.mjs [--json]
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { ROOT, readJson, gitFiles } from './lib.mjs';
+import { createHash } from 'node:crypto';
+import { ROOT, readJson, gitFiles, isMain } from './lib.mjs';
 
 export const PATTERNS = [
   { kind: 'private-key', re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/ },
@@ -27,7 +28,10 @@ export function scanText(text, file) {
   lines.forEach((line, i) => {
     for (const { kind, re } of PATTERNS) if (re.test(line)) hits.push({ file, line: i + 1, kind });
   });
-  return hits;
+  if (!hits.length) return hits;
+  // Bind exceptions to the entire reviewed fixture, including multiline bodies below an armor header.
+  const sha256 = createHash('sha256').update(text).digest('hex');
+  return hits.map((h) => ({ ...h, sha256 }));
 }
 
 export function applyAllowlist(hits, allow) {
@@ -35,20 +39,20 @@ export function applyAllowlist(hits, allow) {
   for (const a of allow) if (!a.file || !a.kind || !a.reason) problems.push({ file: a.file || '?', line: 0, kind: 'allowlist-incomplete' });
   const used = new Set();
   const left = hits.filter((h) => {
-    const i = allow.findIndex((a) => a.kind === h.kind && (a.file === h.file || (a.file.endsWith('/**') && h.file.startsWith(a.file.slice(0, -2)))));
+    const i = allow.findIndex((a) => a.kind === h.kind && a.sha256 === h.sha256 && (a.file === h.file || a.file?.endsWith('/**') && h.file.startsWith(a.file.slice(0, -2))));
     if (i < 0) return true;
     used.add(i);
     return false;
   });
   allow.forEach((a, i) => { if (!used.has(i)) problems.push({ file: a.file, line: 0, kind: 'allowlist-stale' }); });
-  return [...left, ...problems];
+  return [...left.map(({ file, line, kind }) => ({ file, line, kind })), ...problems];
 }
 
 function trackedFiles() {
   return gitFiles().filter((f) => !BINARY.test(f) && !f.startsWith('node_modules/'));
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   const hits = [];
   for (const f of trackedFiles()) {
     let text;

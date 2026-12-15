@@ -36,7 +36,8 @@ test('gitFiles lists regular files only: an untracked symlink to a folder or a d
     git('add', '.');
     fs.rmSync(p.join(dir, 'gone.js'));
     fs.mkdirSync(p.join(dir, 'real'));
-    fs.symlinkSync(p.join(dir, 'real'), p.join(dir, 'link'));
+    fs.symlinkSync(p.join(dir, 'real'), p.join(dir, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+    assert.ok(fs.lstatSync(p.join(dir, 'link')).isSymbolicLink());
     fs.writeFileSync(p.join(dir, 'new.md'), 'y\n');
     assert.deepEqual(gitFiles(dir).sort(), ['a.js', 'new.md']);
   } finally {

@@ -1,5 +1,5 @@
 import { TYPE_IDS, typeOf, fieldLabel, isSecretKind } from '../../shared/item-types.js';
-import { invalid, isObject, clampTs } from './common.js';
+import { invalid, isObject, clampTs, nextUpdatedAt } from './common.js';
 import { FIELD_CAPS, makeItem, normalizeUrl, validateItem, normalizeFieldValue } from './items.js';
 import { passkeyFromImport } from './passkeys.js';
 
@@ -126,7 +126,7 @@ export async function addImportedItems(data, list, vaultId, nowMs = Date.now()) 
         const n = await takePasskeys(raw, same.passkeys);
         if (n) {
           out.passkeys += n;
-          same.updatedAt = Math.max(same.updatedAt || 0, nowMs);
+          same.updatedAt = nextUpdatedAt(same, nowMs);
         }
       }
       continue;

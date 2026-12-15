@@ -3,7 +3,7 @@
 // Usage: node scripts/quality/architecture.mjs [--json]   exits 1 on any violation or stale exception.
 import fs from 'node:fs';
 import path from 'node:path';
-import { SRC, ROOT, sourceFiles, load, importsOf, layerOf, isClassicScript, walk, memberPath, cycles, readJson } from './lib.mjs';
+import { SRC, ROOT, sourceFiles, load, importsOf, layerOf, isClassicScript, walk, memberPath, cycles, readJson, isMain } from './lib.mjs';
 
 /** Which layers each layer may import from. A layer not listed here is a violation by itself. */
 export const LAYERS = {
@@ -41,11 +41,76 @@ export function check({ dir = SRC, files = sourceFiles(dir) } = {}) {
   const add = (rule, file, line, detail) => violations.push({ rule, file, line, detail });
   const graph = new Map();
   const loaded = files.map((f) => load(f, dir));
+  const importsByFile = new Map(loaded.map((mod) => [mod.rel, importsOf(mod)]));
+  const bodies = new Map(loaded.map((mod) => [mod.rel, mod.ast.body]));
+  const nameOf = (id) => id.name ?? id.value;
+  const importedName = (s) => {
+    if (s.type === 'ImportDefaultSpecifier') return 'default';
+    if (s.type === 'ImportNamespaceSpecifier') return '*';
+    return nameOf(s.imported ?? s.local);
+  };
+
+  function binds(pattern, name) {
+    if (!pattern) return false;
+    if (pattern.type === 'RestElement') return binds(pattern.argument, name);
+    if (pattern.type === 'AssignmentPattern') return binds(pattern.left, name);
+    if (pattern.type === 'ArrayPattern') return pattern.elements.some((p) => binds(p, name));
+    if (pattern.type === 'ObjectPattern') return pattern.properties.some((p) => binds(p.value ?? p, name));
+    return pattern.name === name;
+  }
+
+  function explicitExport(target, name) {
+    return bodies.get(target)?.some((node) => {
+      if (node.type === 'ExportDefaultDeclaration') return name === 'default';
+      if (node.type === 'ExportAllDeclaration') return node.exported && nameOf(node.exported) === name;
+      if (node.type !== 'ExportNamedDeclaration') return false;
+      const d = node.declaration;
+      return d?.id?.name === name || d?.declarations?.some((v) => binds(v.id, name))
+        || node.specifiers.some((s) => nameOf(s.exported) === name);
+    });
+  }
+
+  // A local binding can be imported under one name and exported under another.
+  function forwardsBinding(target, local, name) {
+    return bodies.get(target)?.some((node) => {
+      if (node.type === 'ExportDefaultDeclaration') {
+        return node.declaration.name === local && (name === '*' || name === 'default');
+      }
+      return node.type === 'ExportNamedDeclaration' && !node.source && node.specifiers.some((s) =>
+        nameOf(s.local) === local && (name === '*' || nameOf(s.exported) === name));
+    });
+  }
+
+  // Follow named and star re-exports without banning harmless exports of the same module.
+  function exposesKey(target, name, seen = new Set()) {
+    const explicit = name !== '*' && explicitExport(target, name);
+    if (KEY_MODULES.includes(target) && (name === '*' || explicit)) return true;
+    const id = target + ':' + name;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return (importsByFile.get(target) ?? []).some(({ node, target: from }) => {
+      if (node.type === 'ExportAllDeclaration') {
+        if (!node.exported) return !explicit && name !== 'default' && exposesKey(from, name, seen);
+        return (name === '*' || name === nameOf(node.exported)) && exposesKey(from, '*', seen);
+      }
+      if (node.type === 'ImportDeclaration') {
+        return node.specifiers.some((s) => forwardsBinding(target, s.local.name, name) && exposesKey(from, importedName(s), seen));
+      }
+      return node.type === 'ExportNamedDeclaration' && node.specifiers.some((s) =>
+        (name === '*' || nameOf(s.exported) === name) && exposesKey(from, nameOf(s.local), seen));
+    });
+  }
+
+  function usesKey({ target, node }) {
+    if (KEY_MODULES.includes(target)) return true;
+    if (!node.specifiers) return exposesKey(target, '*');
+    return node.specifiers.some((s) => exposesKey(target, importedName(s)));
+  }
 
   for (const mod of loaded) {
     const { rel, ast } = mod;
     const layer = layerOf(rel);
-    const imports = importsOf(mod);
+    const imports = importsByFile.get(rel);
     graph.set(rel, imports.map((i) => i.target));
 
     // layer-imports
@@ -57,8 +122,8 @@ export function check({ dir = SRC, files = sourceFiles(dir) } = {}) {
       const to = layerOf(imp.target);
       if (layer in LAYERS && !LAYERS[layer].includes(to)) add('layer-imports', rel, imp.line, `${layer}/ may not import ${imp.target}`);
       if (layer === 'lib' && SHARED_WITH_SIDE_EFFECTS.includes(imp.target)) add('domain-pure', rel, imp.line, `lib/ is pure; ${imp.target} has side effects`);
-      if (KEYLESS_MODULES.includes(rel) && (KEY_MODULES.includes(imp.target) || imp.target === 'background/vault-service.js')) add('keyless', rel, imp.line, `${imp.target} gives access to keys`);
-      if (layer !== 'background' && layer !== 'lib' && KEY_MODULES.includes(imp.target)) add('key-access', rel, imp.line, `only background/ may use ${imp.target}`);
+      if (KEYLESS_MODULES.includes(rel) && (usesKey(imp) || imp.target === 'background/vault-service.js')) add('keyless', rel, imp.line, `${imp.target} gives access to keys`);
+      if (layer !== 'background' && layer !== 'lib' && usesKey(imp)) add('key-access', rel, imp.line, `only background/ may use ${imp.target} key operations`);
       if (imp.target === 'popup/views/toast.js' && rel === 'popup/state.js') add('state-no-ui', rel, imp.line, 'state.js must not show UI (toast)');
     }
 
@@ -151,7 +216,7 @@ export function applyExceptions(violations, exceptions) {
   return [...remaining, ...problems];
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   const exceptions = readJson(path.join(ROOT, 'scripts/quality/architecture-exceptions.json'), []);
   const all = check();
   const left = applyExceptions(all, exceptions);

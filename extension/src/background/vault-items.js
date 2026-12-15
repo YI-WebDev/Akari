@@ -8,7 +8,7 @@ import {
   attachmentNameFits, cleanMime, newAttachmentKey, encryptAttachment, decryptAttachment, attachmentBytesIn,
   APP_LIMITS, cleanApp, sameApp,
 } from '../lib/vault.js';
-import { isObject } from '../lib/vault/common.js';
+import { isObject, nextUpdatedAt, checkItemVersion } from '../lib/vault/common.js';
 import { cleanEmail } from '../shared/email.js';
 
 // The item, vault and attachment operations of the vault service. They change the data only through
@@ -50,20 +50,17 @@ export function createItemOperations({ unlocked, mutateData, now, local, removeQ
    *   Optional, so that callers that do not send it (older pages, Akari Desktop) keep working.
    */
   async function saveItem(item, expectedUpdatedAt) {
-    if (expectedUpdatedAt !== undefined && !Number.isFinite(expectedUpdatedAt)) throw fail(ERR.INVALID, 'expectedUpdatedAt must be a number');
     const saved = await mutateData((draft) => {
       const t = now();
       const id = isObject(item) ? item.id : undefined;
       let target = typeof id === 'string' && id ? draft.items.find((i) => i.id === id) : null;
       if (typeof id === 'string' && id && !target) throw fail(ERR.NOT_FOUND, 'Item not found');
-      if (target && expectedUpdatedAt !== undefined && target.updatedAt !== expectedUpdatedAt) {
-        throw fail(ERR.CONFLICT, 'Item changed since it was read');
-      }
+      checkItemVersion(target, expectedUpdatedAt);
       const fields = validateItem(item, target);
       if (target) {
         const { id: _id, ...edit } = fields;
         const { password, ...rest } = edit;
-        Object.assign(target, rest, { updatedAt: t });
+        Object.assign(target, rest, { updatedAt: nextUpdatedAt(target, t) });
         if (password !== undefined) {
           if (target.type === 'login' || target.type === undefined) setLoginPassword(target, password, t);
           else target.password = password;
@@ -122,7 +119,7 @@ export function createItemOperations({ unlocked, mutateData, now, local, removeQ
     });
   }
 
-  async function pendingPassword(id, action, password) {
+  async function pendingPassword(id, action, password, expectedUpdatedAt) {
     if (typeof id !== 'string' || !id) throw fail(ERR.INVALID, 'id required');
     if (!['set', 'confirm', 'discard'].includes(action)) throw fail(ERR.INVALID, 'action must be set, confirm or discard');
     return mutateData((draft) => {
@@ -130,6 +127,7 @@ export function createItemOperations({ unlocked, mutateData, now, local, removeQ
       const item = draft.items.find((i) => i.id === id);
       if (!item) throw fail(ERR.NOT_FOUND, 'Item not found');
       if ((item.type ?? 'login') !== 'login') throw fail(ERR.INVALID, 'Only logins have passwords');
+      checkItemVersion(item, expectedUpdatedAt);
       if (action === 'set') {
         setPendingPassword(item, password, t);
       } else if (action === 'confirm') {
@@ -139,22 +137,23 @@ export function createItemOperations({ unlocked, mutateData, now, local, removeQ
       } else {
         setPendingPassword(item, null, t);
       }
-      item.updatedAt = t;
+      item.updatedAt = nextUpdatedAt(item, t);
       return { item: sanitizeItem(item) };
     });
   }
 
-  async function deletePasskey(itemId, credentialId) {
+  async function deletePasskey(itemId, credentialId, expectedUpdatedAt) {
     if (typeof itemId !== 'string' || typeof credentialId !== 'string') throw fail(ERR.INVALID, 'itemId and credentialId required');
-    await mutateData((draft) => {
+    return mutateData((draft) => {
       const item = draft.items.find((i) => i.id === itemId);
       const before = item?.passkeys?.length ?? 0;
       if (!item || !before) throw fail(ERR.NOT_FOUND, 'Passkey not found');
+      checkItemVersion(item, expectedUpdatedAt);
       item.passkeys = item.passkeys.filter((pk) => pk.credentialId !== credentialId);
       if (item.passkeys.length === before) throw fail(ERR.NOT_FOUND, 'Passkey not found');
-      item.updatedAt = now();
+      item.updatedAt = nextUpdatedAt(item, now());
+      return { item: sanitizeItem(item) };
     });
-    return {};
   }
 
   async function linkApp(itemId, app) {
@@ -168,12 +167,12 @@ export function createItemOperations({ unlocked, mutateData, now, local, removeQ
       if (list.some((a) => sameApp(a, clean))) return { added: false, item: sanitizeItem(item) };
       if (list.length >= APP_LIMITS.count) throw fail(ERR.QUOTA, 'Too many apps on this item');
       item.apps = [...list, clean];
-      item.updatedAt = now();
+      item.updatedAt = nextUpdatedAt(item, now());
       return { added: true, item: sanitizeItem(item) };
     });
   }
 
-  async function unlinkApp(itemId, exe, signer) {
+  async function unlinkApp(itemId, exe, signer, expectedUpdatedAt) {
     checkItemId(itemId);
     if (typeof exe !== 'string' || !exe || (signer != null && typeof signer !== 'string')) throw fail(ERR.INVALID, 'exe and signer required');
     const key = { exe: exe.toLowerCase(), signer: typeof signer === 'string' && signer.trim() ? signer.trim() : null };
@@ -182,9 +181,10 @@ export function createItemOperations({ unlocked, mutateData, now, local, removeQ
       const list = Array.isArray(item?.apps) ? item.apps : [];
       const rest = list.filter((a) => !sameApp(a, key));
       if (!item || rest.length === list.length) throw fail(ERR.NOT_FOUND, 'App link not found');
+      checkItemVersion(item, expectedUpdatedAt);
       if (rest.length) item.apps = rest;
       else delete item.apps;
-      item.updatedAt = now();
+      item.updatedAt = nextUpdatedAt(item, now());
       return { item: sanitizeItem(item) };
     });
   }
@@ -244,7 +244,7 @@ export function createItemOperations({ unlocked, mutateData, now, local, removeQ
     return bytes;
   }
 
-  async function addAttachment(itemId, name, mime, data) {
+  async function addAttachment(itemId, name, mime, data, expectedUpdatedAt) {
     checkItemId(itemId);
     const cleanName = cleanAttachmentName(name);
     if (!cleanName) throw fail(ERR.INVALID, 'Invalid file name');
@@ -258,6 +258,7 @@ export function createItemOperations({ unlocked, mutateData, now, local, removeQ
         pruneTrash(draft, now());
         const item = draft.items.find((i) => i.id === itemId);
         if (!item) throw fail(ERR.NOT_FOUND, 'Item not found');
+        checkItemVersion(item, expectedUpdatedAt);
         const list = Array.isArray(item.attachments) ? item.attachments : [];
         if (list.length >= ATTACHMENT_LIMITS.perItem) throw fail(ERR.QUOTA, 'Too many attachments on this item');
         if (attachmentBytesIn(draft) + bytes.length > ATTACHMENT_LIMITS.totalBytes) throw fail(ERR.QUOTA, 'Attachment storage is full');
@@ -266,7 +267,7 @@ export function createItemOperations({ unlocked, mutateData, now, local, removeQ
         written = true;
         await local.set({ [storageKey]: box });
         item.attachments = [...list, meta];
-        item.updatedAt = now();
+        item.updatedAt = nextUpdatedAt(item, now());
         return { item: sanitizeItem(item) };
       });
     } catch (e) {

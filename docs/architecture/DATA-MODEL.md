@@ -36,7 +36,7 @@ Desktop では同じキーを Rust 側のストアが保存し、`akari.keep` �
 {
   "schema": 2,
   "vaults": [{ "id": "personal", "name": "個人", "hue": 55 }],
-  "items":  [{ "id": "...", "type": "login" | "note" | "card" | "identity" | ..., "vaultId": "...", "updatedAt": 0, ... }],
+  "items":  [{ "id": "...", "type": "login" | "note" | "card" | "identity" | ..., "vault": "...", "updatedAt": 0, ... }],
   "trash":  [ /* 削除した項目（30 日後に消える） */ ],
   "defaultEmail": "...",   // 任意
   "updatedAt": 0
@@ -45,6 +45,10 @@ Desktop では同じキーを Rust 側のストアが保存し、`akari.keep` �
 
 項目の種類と欄は `shared/item-types.js`、検証は `lib/vault/items.js` ほか。保存されている知らない欄は
 保存し直しても消さない（前方互換、`vault-service.test.js`「saveItem keeps stored fields it does not know about」）。
+
+項目の編集時は同じミリ秒内や時計が戻った場合にも `updatedAt` を進め、同時編集の検出に使う。
+TOTP は `lib/totp.js` で検証する。旧版が受け付けた末尾に端数のある Base32 や長い URI は既存値を変えずに扱える。
+新規・変更時には現在の規則を適用し、旧版でも無効な値を取り込まない。
 
 ## 移行
 

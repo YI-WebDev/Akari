@@ -199,10 +199,14 @@
 
   function visibilityGuard(target, getHost) {
     let visibleSince = 0;
+    const pressed = new Map();
+    const invalidate = () => { for (const key of pressed.values()) key.stale = true; };
     const io = new IntersectionObserver(
       (entries) => {
-        const e = entries[entries.length - 1];
-        visibleSince = e.isIntersecting && e.isVisible && e.intersectionRatio >= MIN_VISIBLE_RATIO ? visibleSince || performance.now() : 0;
+        for (const e of entries) {
+          visibleSince = e.isIntersecting && e.isVisible && e.intersectionRatio >= MIN_VISIBLE_RATIO ? visibleSince || performance.now() : 0;
+          if (!visibleSince) invalidate();
+        }
       },
       { threshold: [0, MIN_VISIBLE_RATIO, 1], trackVisibility: true, delay: OCCLUSION_CHECK_DELAY_MS },
     );
@@ -211,19 +215,30 @@
     const readable = () => visibleSince && performance.now() - visibleSince >= VISIBLE_MS;
     // A key the user was already pressing for the page when the card appeared (or is holding down) must not be the one
     // that confirms it. A click with detail 0 and no keydown before it (assistive technology) is not affected.
-    let staleKey = false;
     const onKey = (e) => {
-      if (e.isTrusted) staleKey = !!e.repeat || !readable();
+      if (!e.isTrusted || (e.key !== 'Enter' && e.key !== ' ')) return;
+      if (e.type === 'keydown') {
+        pressed.set(e.key, { stale: !!e.repeat || !readable() });
+        return;
+      }
+      // Space activates on keyup. Keep this press through its default click, then allow assistive clicks.
+      const key = pressed.get(e.key);
+      if (!key || key.released) return;
+      key.released = true;
+      setTimeout(() => { if (pressed.get(e.key) === key) pressed.delete(e.key); }, 0);
     };
     target.addEventListener('keydown', onKey, true);
+    target.addEventListener('keyup', onKey, true);
+    document.addEventListener('keyup', onKey, true);
     return {
       reset() {
+        invalidate();
         if (visibleSince) visibleSince = performance.now();
       },
       ok(e) {
         if (!e.isTrusted || e.repeat || document.visibilityState !== 'visible') return false;
         if (!readable()) return false;
-        if (e.type === 'click' && e.detail === 0 && staleKey) return false;
+        if (e.type === 'click' && e.detail === 0 && [...pressed.values()].some((key) => key.stale)) return false;
         const host = getHost();
         if (!host || !host.isConnected) return false;
         for (let n = host; n; n = n.parentElement) if (!opaque(n)) return false;
@@ -235,6 +250,9 @@
       stop() {
         io.disconnect();
         target.removeEventListener('keydown', onKey, true);
+        target.removeEventListener('keyup', onKey, true);
+        document.removeEventListener('keyup', onKey, true);
+        pressed.clear();
         visibleSince = 0;
       },
     };

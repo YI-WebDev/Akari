@@ -23,6 +23,17 @@ test('ordinary code is not flagged', () => {
   assert.deepEqual(scanText("const KEEP_KEY = 'akari.keep';\nconst masterPassword = await ask();\n", 'f.js'), []);
 });
 
+test('approval of a dummy does not allow changed or additional key material in the same file', () => {
+  const file = 'tests/fixtures/import/demo.txt';
+  const body = SAMPLES['private-key'] + '\nDUMMY\n';
+  const hits = scanText(body, file);
+  const allow = [{ file, kind: 'private-key', reason: 'dummy', sha256: hits[0].sha256 }];
+  assert.deepEqual(applyAllowlist(hits, allow), []);
+  for (const text of [body.replace('DUMMY', 'CHANGED'), body + body]) {
+    assert.ok(applyAllowlist(scanText(text, file), allow).some((p) => p.kind === 'private-key'));
+  }
+});
+
 test('the allowlist needs a reason, matches folders with /**, and a stale entry is an error', () => {
   const hits = [{ file: 'tests/fixtures/a/b.json', line: 3, kind: 'private-key' }];
   assert.deepEqual(applyAllowlist(hits, [{ file: 'tests/fixtures/**', kind: 'private-key', reason: 'placeholder' }]), []);

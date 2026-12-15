@@ -6,7 +6,7 @@
   "description": "Akari（灯）— Chrome 拡張のパスワードマネージャー。拡張本体は extension/ をそのまま読み込む（ビルド不要）。このファイルはテスト用の開発依存だけを管理する。",
   "type": "module",
   "scripts": {
-    "test": "node --test \"tests/unit/**/*.test.js\"",
+    "test": "node --test --test-concurrency=2 \"tests/unit/**/*.test.js\"",
     "e2e": "node --test --test-concurrency=1 \"tests/e2e/**/*.test.js\"",
     "lint": "eslint .",
     "typecheck": "node scripts/quality/typecheck.mjs",

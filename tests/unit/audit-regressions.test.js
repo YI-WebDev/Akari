@@ -50,7 +50,82 @@ test('TOTP: an item that already holds a secret the rule now refuses can still b
   await assert.rejects(call(MSG.VAULT_SAVE_ITEM, { item: { id: item.id, totp: { secret: 'JBSWY3DPA' } } }), { code: ERR.INVALID });
 });
 
+test('backup accepts old Base32 lengths, but rejects secrets even older versions refused', () => {
+  const values = ['', 'BAD', '!!!!!!!!!!', 'A'.repeat(MAX_SECRET_CHARS + 8), SHORT_SECRET];
+  const items = values.map((secret, i) => ({ id: String(i), title: 'login', vault: 'personal', totp: { secret } }));
+  items.push({ id: 'bad-extra', title: 'login', vault: 'personal', extra: [{ kind: 'totp', label: 'otp', value: 'not valid!' }] });
+  const result = normalizeData({ vaults: [{ id: 'personal' }], items });
+  assert.deepEqual(result.items.map((i) => i.id), ['4']);
+  assert.equal(result.skippedItems, 5);
+});
+
+test('an old long otpauth URI can be restored and edited unchanged but not added or replaced', async () => {
+  const value = 'otpauth://totp/old?secret=' + 'A'.repeat(MAX_SECRET_CHARS + 8);
+  const extra = [{ label: 'otp', kind: 'totp', value }];
+  const old = { id: 'old', title: 'login', vault: 'personal', extra };
+  const result = normalizeData({ vaults: [{ id: 'personal' }], items: [old] });
+  assert.equal(result.skippedItems, 0);
+  assert.equal(result.items[0].extra[0].value, value);
+  const { call, svc } = await setupUnlocked();
+  await svc.mutateData((data) => data.items.push(result.items[0]));
+  const saved = await call(MSG.VAULT_SAVE_ITEM, { item: { id: old.id, title: 'renamed', extra } });
+  assert.equal(saved.item.extra[0].value, value);
+  await assert.rejects(call(MSG.VAULT_SAVE_ITEM, { item: { title: 'new', extra } }), { code: ERR.INVALID });
+  const changed = [{ ...extra[0], value: value + 'AA' }];
+  await assert.rejects(call(MSG.VAULT_SAVE_ITEM, { item: { id: old.id, extra: changed } }), { code: ERR.INVALID });
+});
+
 // ---- Concurrent edits: a save based on an outdated copy is refused, not silently overwritten (P2: concurrency) ----
+
+test('a linked app, attachment or passkey change cannot promote an old editor draft to the latest version', async () => {
+  const { call, svc } = await setupUnlocked();
+  const { item } = await call(MSG.VAULT_SAVE_ITEM, { item: { title: 'demo' } });
+  const itemId = item.id;
+  await svc.mutateData((data) => {
+    data.items[0].passkeys.push({ credentialId: 'a', rpId: 'demo.example', privateKey: 'dummy' },
+      { credentialId: 'b', rpId: 'demo.example', privateKey: 'dummy' });
+  });
+  const { item: linked } = await call(MSG.VAULT_LINK_APP, { itemId, app: { exe: 'test.exe' } });
+  const { item: updated } = await call(MSG.VAULT_SAVE_ITEM, { item: { id: itemId, password: 'other' } });
+  const guard = { itemId, expectedUpdatedAt: linked.updatedAt };
+  await assert.rejects(call(MSG.VAULT_ADD_ATTACHMENT, { ...guard, name: 'demo', mime: '', data: btoa('test') }), { code: ERR.CONFLICT });
+  await assert.rejects(call(MSG.VAULT_UNLINK_APP, { ...guard, exe: 'test.exe' }), { code: ERR.CONFLICT });
+  await assert.rejects(call(MSG.VAULT_DELETE_PASSKEY, { ...guard, credentialId: 'a' }), { code: ERR.CONFLICT });
+  const { item: removed } = await call(MSG.VAULT_DELETE_PASSKEY, { itemId, credentialId: 'a', expectedUpdatedAt: updated.updatedAt });
+  assert.ok(removed.updatedAt > updated.updatedAt);
+  assert.equal(removed.passkeys.length, 1);
+  assert.equal('privateKey' in removed.passkeys[0], false);
+  assert.equal(removed.password, 'other');
+  assert.equal(removed.attachments?.length || 0, 0);
+});
+
+test('the edit version advances on the same tick and after a clock rollback, including attachment edits', async () => {
+  const { call, clock } = await setupUnlocked();
+  const { item } = await call(MSG.VAULT_SAVE_ITEM, { item: { title: 'first' } });
+  const { id, updatedAt } = item;
+  const edit = (title, expectedUpdatedAt) => call(MSG.VAULT_SAVE_ITEM, { item: { id, title }, expectedUpdatedAt });
+  const { item: saved } = await edit('second', updatedAt);
+  assert.ok(saved.updatedAt > updatedAt);
+  await assert.rejects(edit('stale', updatedAt), { code: ERR.CONFLICT });
+  clock.t -= 1000;
+  const { item: attached } = await call(MSG.VAULT_ADD_ATTACHMENT, { itemId: id, name: 'demo', mime: '', data: btoa('test') });
+  assert.ok(attached.updatedAt > saved.updatedAt);
+  await assert.rejects(edit('stale', saved.updatedAt), { code: ERR.CONFLICT });
+  assert.equal((await edit('third', attached.updatedAt)).item.attachments.length, 1);
+});
+
+test('a stale pending-password action cannot replace, apply or discard a newer proposal', async () => {
+  const { call } = await setupUnlocked();
+  const { item } = await call(MSG.VAULT_SAVE_ITEM, { item: { title: 'demo', password: 'original' } });
+  const change = (action, expectedUpdatedAt, password) => call(MSG.VAULT_PENDING_PASSWORD, { id: item.id, action, expectedUpdatedAt, password });
+  const { item: one } = await change('set', item.updatedAt, 'first');
+  const { item: two } = await change('set', one.updatedAt, 'second');
+  for (const action of ['set', 'confirm', 'discard']) {
+    await assert.rejects(change(action, one.updatedAt, 'stale'), { code: ERR.CONFLICT });
+  }
+  await assert.rejects(change('confirm', null), { code: ERR.INVALID });
+  assert.equal((await change('confirm', two.updatedAt)).item.password, 'second');
+});
 
 test('expectedUpdatedAt: a stale save gets CONFLICT and changes nothing; current or absent versions save', async () => {
   const { call, clock } = await setupUnlocked();
@@ -170,10 +245,13 @@ test('router: AkariError details reach the caller; other errors become INTERNAL 
     ok: false, error: { code: ERR.INVALID, message: 'Vault data is from a newer version of Akari', details: { newer: true } },
   });
   const origError = console.error;
-  console.error = () => {};
+  const logged = [];
+  console.error = (...args) => logged.push(args.join(' '));
   try {
     const crash = await dispatch({ type: 'TEST_CRASH' }, POPUP);
     assert.deepEqual(crash, { ok: false, error: { code: ERR.INTERNAL, message: 'boom' } });
+    assert.match(logged.join(' '), /TEST_CRASH/);
+    assert.doesNotMatch(logged.join(' '), /boom/);
   } finally {
     console.error = origError;
   }
@@ -267,5 +345,6 @@ test('schema: exactly one migration per version step, and each is idempotent on 
     const once = migrateData(structuredClone(data));
     assert.equal(once.schema, DATA_SCHEMA);
     assert.deepEqual(migrateData(structuredClone(once)), once, `from ${from}`);
+    assert.deepEqual(migrateData({ ...structuredClone(once), schema: from }), once, `replay from ${from}`);
   }
 });

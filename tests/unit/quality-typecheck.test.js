@@ -14,6 +14,11 @@ test('parseTsc counts errors per file and normalises Windows paths', () => {
   assert.deepEqual(parseTsc(OUT), { 'extension/src/popup/views/lock.js': 2, 'extension/src/popup/views/list.js': 1 });
 });
 
+test('an error outside a source file cannot look like an improvement', () => {
+  assert.throws(() => parseTsc('error TS18003: No inputs were found.'), /TS18003/);
+  assert.throws(() => parseTsc(OUT + '\nerror TS2688: Missing type definitions.'), /TS2688/);
+});
+
 test('compare: a file may not gain errors, a clean file may not get any; fewer is better', () => {
   const base = { 'a.js': 2 };
   assert.equal(compare({ 'a.js': 2 }, base).verdict, 'same');

@@ -3,11 +3,23 @@
 import { readFileSync, readdirSync, statSync, lstatSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as espree from 'espree';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const SRC = path.join(ROOT, 'extension/src');
+
+/** Size is reported separately. These metrics may only stay the same or improve. */
+export const RATCHETED = ['functionsOverLines', 'functionsOverComplexity', 'functionsOverNesting', 'emptyCatches', 'duplicateWindows', 'maxNesting'];
+
+export const isMain = (url) => !!process.argv[1] && url === pathToFileURL(process.argv[1]).href;
+
+/** Only an explicit initial --update may run without the baseline. */
+export function readBaseline(file) {
+  const value = readJson(file);
+  if (!value && !process.argv.includes('--update')) throw new Error('Missing baseline: ' + file);
+  return value;
+}
 
 /** Files that are not ours to measure: vendored bundles and generated data. */
 export const NOT_OURS = [/^third_party\//, /^shared\/psl-data\.js$/];
@@ -66,7 +78,7 @@ export function importsOf({ rel, ast }) {
   const add = (spec, node) => {
     if (typeof spec !== 'string' || !spec.startsWith('.')) return;
     const target = path.posix.normalize(path.posix.join(path.posix.dirname(rel), spec));
-    out.push({ spec, target, line: node.loc.start.line });
+    out.push({ spec, target, line: node.loc.start.line, node });
   };
   walk(ast, (n) => {
     if ((n.type === 'ImportDeclaration' || n.type === 'ExportNamedDeclaration' || n.type === 'ExportAllDeclaration') && n.source) add(n.source.value, n);
@@ -132,8 +144,9 @@ export function gitFiles(root = ROOT) {
     if (!f) return false;
     try {
       return lstatSync(path.join(root, f)).isFile();
-    } catch {
-      return false; // listed by git but gone from the working tree: nothing to read
+    } catch (e) {
+      if (e.code === 'ENOENT') return false; // tracked, but deleted in the working tree
+      throw e;
     }
   });
 }

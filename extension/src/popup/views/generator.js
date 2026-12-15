@@ -2,7 +2,7 @@ import { MSG } from '../../shared/messages.js';
 import { generatePassword } from '../../lib/generator.js';
 import { t } from '../../shared/i18n.js';
 import {
-  emit, call, itemById, forSave, replaceItem, mergeSaved, errText, liveToken, live,
+  emit, call, itemById, replaceItem, mergeSaved, errText, liveToken, live,
 } from '../state.js';
 import { h, clear, icon, copyGlyph, syncInert, keepFocus } from './dom.js';
 import { safeHttpUrl } from './format.js';
@@ -32,6 +32,7 @@ const saveOpts = () => { try { localStorage.setItem(KEY, JSON.stringify(opts)); 
 export const levelFromBits = (bits) => (!bits ? 0 : bits < 40 ? 1 : bits < 64 ? 2 : bits < 88 ? 3 : 4);
 
 const NO_CTX = Object.freeze({ target: null, source: null, onUse: null, title: '' });
+/** @type {{ target: string | null, source: string | null, onUse: Function | null, title: string, expectedUpdatedAt?: number }} */
 let ctx = NO_CTX;
 let restoreFocus = null;
 let pw = '';
@@ -154,7 +155,7 @@ function applyLabel() {
 export function openGenerator({ target = null, source = null, onUse = null, title = '' } = {}) {
   const item = target ? itemById(target) : null;
   clearTimeout(wipeTimer);
-  ctx = { target: item ? item.id : null, source, onUse, title };
+  ctx = { target: item ? item.id : null, expectedUpdatedAt: item?.updatedAt, source, onUse, title };
   const chip = $('genChip');
   const chipText = item ? item.title : source === 'editor' ? title || t('新規ログイン') : '';
   chip.textContent = chipText;
@@ -213,8 +214,7 @@ async function apply() {
   }
   if (!ctx.target) {
     const token = liveToken();
-    await copyText('gen', password);
-    if (live(token)) closeGenerator();
+    if (await copyText('gen', password) && live(token)) closeGenerator();
     return;
   }
   await holdForSite(password);
@@ -226,14 +226,17 @@ async function holdForSite(password) {
   setBusy(true);
   const token = liveToken();
   try {
-    const res = await call(MSG.VAULT_PENDING_PASSWORD, { id: item.id, action: 'set', password });
+    const res = await call(MSG.VAULT_PENDING_PASSWORD, { id: item.id, action: 'set', password, expectedUpdatedAt: ctx.expectedUpdatedAt });
     if (!live(token)) return;
     replaceItem(mergeSaved(res?.item, { ...item, pendingPassword: { password, createdAt: Date.now() } }));
-    await copyText('gen', password);
+    const copied = await copyText('gen', password, { success: {
+      title: t('新しいパスワードを保留してコピーしました'), sub: t('サイトで変更してから「確定」を押してください'),
+    } });
+    if (!live(token)) return;
     const site = siteOf(item);
     closeGenerator();
     emit('passwordPending', item.id);
-    if (site) chrome.tabs.create({ url: site });
+    if (site && copied) chrome.tabs.create({ url: site });
   } catch (e) {
     if (live(token)) toastError(t('保留できませんでした'), errText(e));
   } finally {
@@ -251,7 +254,7 @@ async function updateNow() {
   setBusy(true);
   const token = liveToken();
   try {
-    const res = await call(MSG.VAULT_SAVE_ITEM, { item: forSave({ ...item, password }) });
+    const res = await call(MSG.VAULT_SAVE_ITEM, { item: { id: item.id, password }, expectedUpdatedAt: ctx.expectedUpdatedAt });
     if (!live(token)) return;
     replaceItem(mergeSaved(res?.item, { ...item, password, updatedAt: Date.now() }));
     closeGenerator();

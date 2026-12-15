@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { ROOT } from './lib.mjs';
+import { ROOT, RATCHETED } from './lib.mjs';
 
 function run(script, args = []) {
   try {
@@ -18,12 +18,23 @@ function run(script, args = []) {
 }
 
 function eslintCount() {
+  let out;
   try {
-    const out = execFileSync(process.execPath, [path.join(ROOT, 'node_modules/eslint/bin/eslint.js'), '.', '--format', 'json'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 });
-    return JSON.parse(out).reduce((a, f) => a + f.errorCount + f.warningCount, 0);
+    out = execFileSync(process.execPath, [path.join(ROOT, 'node_modules/eslint/bin/eslint.js'), '.', '--format', 'json'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 });
   } catch (e) {
-    try { return JSON.parse(e.stdout).reduce((a, f) => a + f.errorCount + f.warningCount, 0); } catch { return null; }
+    if (e.status !== 1) return null;
+    const count = lintProblems(e.stdout);
+    return count > 0 ? count : null;
   }
+  return lintProblems(out);
+}
+
+function lintProblems(text) {
+  let files;
+  try { files = JSON.parse(text); } catch { return null; }
+  const valid = (n) => Number.isSafeInteger(n) && n >= 0;
+  if (!Array.isArray(files) || !files.length || files.some((f) => !valid(f?.errorCount) || !valid(f?.warningCount))) return null;
+  return files.reduce((a, f) => a + f.errorCount + f.warningCount, 0);
 }
 
 const git = (...args) => { try { return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim(); } catch { return null; } };
@@ -37,29 +48,40 @@ const gate = (name, current, baseline, verdict, method, detail) => gates.push({ 
 const lint = eslintCount();
 gate('eslint problems', lint, 0, lint === 0 ? 'pass' : 'fail', 'eslint . (eslint.config.js); no bulk suppressions', null);
 
-const arch = run('architecture.mjs', ['--json']);
-gate('architecture violations', arch.json?.problems.length ?? null, 0, arch.ok ? 'pass' : 'fail', 'scripts/quality/architecture.mjs with architecture-exceptions.json', arch.json?.problems.slice(0, 20) ?? arch.error);
+function problemGate(name, script, method) {
+  const result = run(script, ['--json']);
+  const problems = result.json?.problems;
+  const count = Array.isArray(problems) ? problems.length : null;
+  gate(name, count, 0, result.ok && count === 0 ? 'pass' : 'fail', method,
+    count === null ? result.error ?? 'Missing results' : problems.slice(0, 20));
+}
+problemGate('architecture violations', 'architecture.mjs', 'scripts/quality/architecture.mjs with architecture-exceptions.json');
 
 const metrics = run('metrics.mjs', ['--json']);
-for (const k of ['functionsOverComplexity', 'functionsOverLines', 'functionsOverNesting', 'emptyCatches', 'duplicateWindows', 'maxNesting']) {
-  gate(`metrics.${k}`, metrics.json?.totals?.[k] ?? null, metrics.json?.baseline?.[k] ?? null, metrics.json?.verdict === 'worse' ? 'worse' : 'pass', 'scripts/quality/metrics.mjs (espree AST) vs quality/metrics-baseline.json', null);
+for (const k of RATCHETED) {
+  const value = metrics.json?.totals?.[k], base = metrics.json?.baseline?.[k];
+  const valid = metrics.ok && ['same', 'better'].includes(metrics.json?.verdict) && Number.isInteger(value) && Number.isInteger(base);
+  const verdict = metrics.json?.verdict === 'worse' ? 'worse' : valid ? 'pass' : 'fail';
+  gate(`metrics.${k}`, value ?? null, base ?? null, verdict, 'scripts/quality/metrics.mjs (espree AST) vs quality/metrics-baseline.json', metrics.error ?? null);
 }
 if (metrics.json?.worse?.length) gates.at(-1).detail = metrics.json.worse;
 
 const types = run('typecheck.mjs', ['--json']);
-gate('type errors (checkJs)', types.json?.total ?? null, types.json?.baselineTotal ?? null, types.ok ? 'pass' : 'worse', 'tsc -p tsconfig.json, per-file ratchet vs quality/typecheck-baseline.json', types.json?.worse ?? types.error);
+function measured(result, current, baseline) {
+  if (!Number.isFinite(current) || !Number.isFinite(baseline)) return 'fail';
+  if (result.json?.verdict === 'worse') return 'worse';
+  return result.ok && ['same', 'better'].includes(result.json?.verdict) ? 'pass' : 'fail';
+}
+gate('type errors (checkJs)', types.json?.total ?? null, types.json?.baselineTotal ?? null, measured(types, types.json?.total, types.json?.baselineTotal), 'tsc -p tsconfig.json, per-file ratchet vs quality/typecheck-baseline.json', types.json?.worse ?? types.error);
 
 if (!args.includes('--skip-coverage')) {
   const covArgs = ['--json', ...(opt('--lcov') ? ['--lcov', opt('--lcov')] : [])];
   const cov = run('coverage.mjs', covArgs);
-  gate('unit coverage, whole code (lines %)', cov.json?.wholeLinePct ?? null, cov.json?.baseline?.wholeLinePct ?? null, cov.ok ? 'pass' : 'worse', 'node --experimental-test-coverage; files no unit test loads count as 0 %', cov.json ? { loadedLinePct: cov.json.loadedLinePct, loadedBranchPct: cov.json.loadedBranchPct, byLayer: cov.json.byLayer, filesNotLoaded: cov.json.filesNotLoaded } : cov.error);
+  gate('unit coverage, whole code (lines %)', cov.json?.wholeLinePct ?? null, cov.json?.baseline?.wholeLinePct ?? null, measured(cov, cov.json?.wholeLinePct, cov.json?.baseline?.wholeLinePct), 'node --experimental-test-coverage; files no unit test loads count as 0 %', cov.json ? { loadedLinePct: cov.json.loadedLinePct, loadedBranchPct: cov.json.loadedBranchPct, byLayer: cov.json.byLayer, filesNotLoaded: cov.json.filesNotLoaded } : cov.error);
 }
 
-const secrets = run('secrets.mjs', ['--json']);
-gate('secret scan findings', secrets.json?.problems.length ?? null, 0, secrets.ok ? 'pass' : 'fail', 'scripts/quality/secrets.mjs over git-tracked files, secrets-allowlist.json', secrets.json?.problems ?? secrets.error);
-
-const format = run('format.mjs', ['--json']);
-gate('format problems', format.json?.problems.length ?? null, 0, format.ok ? 'pass' : 'fail', 'scripts/quality/format.mjs over git-tracked text files', format.json?.problems.slice(0, 20) ?? format.error);
+problemGate('secret scan findings', 'secrets.mjs', 'scripts/quality/secrets.mjs over git-tracked files, secrets-allowlist.json');
+problemGate('format problems', 'format.mjs', 'scripts/quality/format.mjs over git-tracked text files');
 
 const report = {
   schema: 1,

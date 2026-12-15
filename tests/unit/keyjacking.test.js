@@ -64,3 +64,58 @@ test('keyjacking: pointer clicks are unaffected by an earlier held key', () => {
   env.tick(VISIBLE_MS);
   assert.equal(guard.ok(event('click', { detail: 1 })), true);
 });
+
+test('keyjacking: a modifier cannot clear a Space held before the card was readable', () => {
+  const { env, box, guard } = armedGuard({ wait: 100 });
+  box.dispatch(keydown(' '));
+  env.tick(VISIBLE_MS);
+  box.dispatch(keydown('Shift'));
+  box.dispatch(event('keyup', { key: ' ' }));
+  assert.equal(guard.ok(event('click')), false);
+  box.dispatch(keydown(' '));
+  box.dispatch(event('keyup', { key: ' ' }));
+  assert.equal(guard.ok(event('click')), true);
+});
+
+test('keyjacking: navigation does not block a later assistive click', () => {
+  const { env, box, guard } = armedGuard({ wait: 100 });
+  box.dispatch(keydown('Tab'));
+  env.tick(VISIBLE_MS);
+  assert.equal(guard.ok(event('click')), true);
+});
+
+test('keyjacking: an assistive click after the activation key has been released still works', async () => {
+  const { env, box, guard } = armedGuard({ wait: 100 });
+  box.dispatch(keydown(' '));
+  env.tick(VISIBLE_MS);
+  box.dispatch(event('keyup', { key: ' ' }));
+  assert.equal(guard.ok(event('click')), false);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(guard.ok(event('click')), true);
+});
+
+test('keyjacking: a reset while Space is down requires a fresh press', () => {
+  const { env, box, guard } = armedGuard();
+  box.dispatch(keydown(' '));
+  guard.reset();
+  env.tick(VISIBLE_MS);
+  box.dispatch(event('keyup', { key: ' ' }));
+  assert.equal(guard.ok(event('click')), false);
+});
+
+test('keyjacking: a release outside the card ends a stale activation', async () => {
+  const { env, box, guard } = armedGuard({ wait: 100 });
+  box.dispatch(keydown(' '));
+  env.tick(VISIBLE_MS);
+  env.document.dispatch(event('keyup', { key: ' ' }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(guard.ok(pressEnter(box)), true);
+});
+
+test('keyjacking: an occlusion and reappearance in one observer delivery restart the delay', () => {
+  const { env, guard } = armedGuard();
+  env.observers[0].callback([true, false, true].map((isVisible) => ({ isIntersecting: true, isVisible, intersectionRatio: 1 })));
+  assert.equal(guard.ok(event('click')), false);
+  env.tick(VISIBLE_MS);
+  assert.equal(guard.ok(event('click')), true);
+});

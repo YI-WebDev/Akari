@@ -40,6 +40,30 @@ test('a clean tree passes', () => {
   assert.deepEqual(rulesFor(OK), []);
 });
 
+test('re-exporting a vault operation does not give the UI or the item service access to it', () => {
+  const modules = {
+    'lib/vault/record.js': 'export const sealData = 1;',
+    'lib/vault.js': "export { sealData as seal } from './vault/record.js'; export const ok = 1;",
+    'lib/public.js': "export * from './vault.js';",
+    'lib/flat.js': "export * from './vault/record.js'; export const safe = 1;",
+    'lib/normal.js': "export const other = 2;",
+    'lib/mixed.js': "export * from './vault/record.js'; export * from './normal.js';",
+    'lib/named.js': "import { seal as encrypt, ok } from './vault.js'; export { encrypt as wrap, ok }; export default encrypt;",
+  };
+  const use = (file, clause) => rulesFor({ ...modules, [file]: clause });
+  assert.deepEqual(use('popup/a.js', "import { ok } from '../lib/vault.js';"), []);
+  assert.deepEqual(use('popup/a.js', "import { safe } from '../lib/flat.js';"), []);
+  assert.deepEqual(use('popup/a.js', "import { other } from '../lib/mixed.js';"), []);
+  assert.deepEqual(use('popup/a.js', "import { sealData } from '../lib/mixed.js';"), ['key-access popup/a.js']);
+  assert.deepEqual(use('popup/a.js', "import { seal as s } from '../lib/public.js';"), ['key-access popup/a.js']);
+  assert.deepEqual(use('popup/a.js', "import * as all from '../lib/vault.js';"), ['key-access popup/a.js']);
+  assert.deepEqual(use('popup/a.js', "import('../lib/vault.js');"), ['key-access popup/a.js']);
+  assert.deepEqual(use('popup/a.js', "import { ok } from '../lib/named.js';"), []);
+  assert.deepEqual(use('popup/a.js', "import { wrap } from '../lib/named.js';"), ['key-access popup/a.js']);
+  assert.deepEqual(use('popup/a.js', "import defaultWrap from '../lib/named.js';"), ['key-access popup/a.js']);
+  assert.deepEqual(use('background/vault-items.js', "import { seal } from '../lib/vault.js';"), ['keyless background/vault-items.js']);
+});
+
 const CASES = [
   ['layer-imports', 'popup/x.js', { 'popup/x.js': "import { k } from '../background/vault-service.js';\nexport { k };\n" }],
   ['layer-imports', 'lib/x.js', { 'lib/x.js': "import { S } from '../popup/state.js';\nexport { S };\n" }],

@@ -2,7 +2,7 @@ import { randomInt } from '../../shared/bytes.js';
 import {
   TYPE_IDS, typeOf, hasTemplate, isSecretKind, LIMITS, EXTRA_KINDS, isSecretExtraKind,
 } from '../../shared/item-types.js';
-import { parseOtpauthUri, normalizeSecret, isValidSecret } from '../totp.js';
+import { parseOtpauthUri, normalizeSecret, isValidSecret, isLegacyStoredSecret } from '../totp.js';
 import { invalid, isObject, isInt, oneOf, isHue, MAX_VAULT_ID_LENGTH } from './common.js';
 import { normalizeAttachments, keepAttachments } from './attachments.js';
 import { checkApps, normalizeApps } from './apps.js';
@@ -69,16 +69,18 @@ export function normalizeUrl(url) {
  */
 function checkedSecret(raw, known, message) {
   const secret = normalizeSecret(raw);
-  if (isValidSecret(secret) || known.has(secret)) return secret;
+  if (isValidSecret(secret) || (known.has(secret) && isLegacyStoredSecret(raw))) return secret;
   throw invalid(message);
 }
 
-/** The TOTP secrets an item has stored now (its own and in extra fields), normalised. */
+/** Existing raw secrets are normalised. Preserve URIs only if unchanged, including their configuration. */
 function storedSecrets(stored) {
   const out = new Set();
   if (typeof stored?.totp?.secret === 'string') out.add(normalizeSecret(stored.totp.secret));
   for (const e of Array.isArray(stored?.extra) ? stored.extra : []) {
-    if (e?.kind === 'totp' && typeof e.value === 'string' && !/^otpauth:/i.test(e.value)) out.add(normalizeSecret(e.value));
+    if (e?.kind !== 'totp' || typeof e.value !== 'string') continue;
+    const v = e.value.trim();
+    out.add(/^otpauth:/i.test(v) ? v : normalizeSecret(v));
   }
   return out;
 }
@@ -180,7 +182,7 @@ function normalizeExtraValue(kind, value, known) {
   }
   if (/^otpauth:/i.test(v)) {
     try {
-      parseOtpauthUri(v);
+      parseOtpauthUri(v, { stored: known.has(v) });
     } catch {
       throw invalid('Invalid extra totp');
     }

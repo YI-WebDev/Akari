@@ -1,4 +1,4 @@
-import { MSG, ATTACHMENT_LIMITS } from '../../shared/messages.js';
+import { MSG, ERR, ATTACHMENT_LIMITS } from '../../shared/messages.js';
 import { t } from '../../shared/i18n.js';
 import { toB64, fromB64 } from '../../shared/bytes.js';
 import { call, errText, liveToken, live, attachmentUsage } from '../state.js';
@@ -396,53 +396,78 @@ export function createAttachmentsEditor({ item = null, onDirty = () => {} } = {}
     }
   }
 
-  async function upload(itemId, { onProgress } = {}) {
+  function failUpload(q, error) {
+    q.state = 'fail';
+    q.message = q.data ? errText(error) : t('attach.readFail', null, 'ファイルを読めませんでした。選び直してください');
+    q.render();
+    return { name: q.file.name, message: q.message };
+  }
+
+  async function sendFile(q, itemId, expectedUpdatedAt) {
+    if (!q.data) throw new Error('unreadable');
+    return call(MSG.VAULT_ADD_ATTACHMENT, {
+      itemId, name: storeName(q.file.name), mime: q.file.type || 'application/octet-stream', data: q.data,
+      expectedUpdatedAt,
+    });
+  }
+
+  /** @param {string} itemId @param {{onProgress?: (done: number, total: number) => void, expectedUpdatedAt?: number}} [options] */
+  async function upload(itemId, { onProgress, expectedUpdatedAt } = {}) {
+    const token = liveToken();
     const todo = queue.filter((q) => q.state !== 'done');
     if (!todo.length) return { item: null, failed: [] };
     await Promise.all(todo.map(readOne));
     lock(true);
     const failed = [];
     let last = null;
+    let conflict = false;
     let done = 0;
     const total = todo.length;
     for (const q of todo) { if (q.data) { q.state = 'send'; q.render(); } }
     sr.say(total === 1
       ? t('attach.saidSavingOne', { name: todo[0].file.name }, '{name} を保存しています')
       : t('attach.saidSaving', { n: total }, '{n} ファイルを保存しています'));
-    await Promise.all(todo.map(async (q) => {
+    // Each write must build on our own previous response. A newer edit in another window stops this chain.
+    for (const q of todo) {
+      if (!live(token)) return { item: null, failed };
       try {
-        if (!q.data) throw new Error('unreadable');
-        const res = await call(MSG.VAULT_ADD_ATTACHMENT, {
-          itemId, name: storeName(q.file.name), mime: q.file.type || 'application/octet-stream', data: q.data,
-        });
-        const it = res?.item;
-        if (it && (!last || (it.attachments?.length || 0) >= (last.attachments?.length || 0))) last = it;
+        const res = await sendFile(q, itemId, last?.updatedAt ?? expectedUpdatedAt);
+        if (!live(token)) return { item: null, failed };
+        last = res?.item ?? last;
         q.state = 'done';
         q.data = null;
+        q.render();
       } catch (e) {
-        q.state = 'fail';
-        q.message = q.data ? errText(e) : t('attach.readFail', null, 'ファイルを読めませんでした。選び直してください');
-        failed.push({ name: q.file.name, message: q.message });
+        if (!live(token)) return { item: null, failed };
+        if (e?.code === ERR.CONFLICT) {
+          conflict = true;
+          for (const pending of todo.slice(done)) failed.push(failUpload(pending, e));
+          break;
+        }
+        failed.push(failUpload(q, e));
       }
-      q.render();
       done++;
       try { onProgress?.(done, total); } catch { /* a progress callback failure must not stop the upload */ }
-    }));
+    }
     const ok = total - failed.length;
     busy = false;
     settle(last);
     lock(false);
-    if (failed.length) {
-      info.textContent = t('attach.retryHint', null, '追加できなかったファイルは、保存でやり直すか × で外せます');
-    }
+    announceUpload(ok, failed, conflict);
+    return { item: last, failed, conflict };
+  }
+
+  function announceUpload(ok, failed, conflict) {
+    const hint = conflict ? errText({ code: ERR.CONFLICT })
+      : t('attach.retryHint', null, '追加できなかったファイルは、保存でやり直すか × で外せます');
+    if (failed.length) info.textContent = hint;
     const parts = [];
     if (ok === 1) parts.push(t('attach.saidAddedOne', null, '1 ファイルを追加しました'));
     else if (ok) parts.push(t('attach.saidAdded', { n: ok }, '{n} ファイルを追加しました'));
     if (failed.length === 1) parts.push(t('attach.saidFailOne', { name: failed[0].name }, '{name} を追加できませんでした'));
     else if (failed.length) parts.push(t('attach.saidFail', { n: failed.length }, '{n} ファイルを追加できませんでした'));
-    if (failed.length) parts.push(t('attach.retryHint', null, '追加できなかったファイルは、保存でやり直すか × で外せます'));
+    if (failed.length) parts.push(hint);
     sr.say(parts.join(' '));
-    return { item: last, failed };
   }
 
   paint();

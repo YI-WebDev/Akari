@@ -1,5 +1,5 @@
 import { send } from '../shared/api.js';
-import { ERR, DEFAULT_SETTINGS, DEFAULT_VAULTS, ATTACHMENT_LIMITS, VAULT_WRITES } from '../shared/messages.js';
+import { MSG, ERR, DEFAULT_SETTINGS, DEFAULT_VAULTS, ATTACHMENT_LIMITS, VAULT_WRITES } from '../shared/messages.js';
 import { estimateStrength } from '../lib/strength.js';
 import { passwordHealth, ISSUES, ACTION_ISSUES } from '../lib/health.js';
 import { typeOf, searchTextOf } from '../shared/item-types.js';
@@ -149,16 +149,32 @@ export function setPasswordless(on) {
 export const liveToken = () => S.epoch;
 export const live = (token) => S.phase === 'main' && S.epoch === token;
 
+export const incompleteLockText = () => t('lock.cleanupFailed', null, '保存した鍵を削除できなかった可能性があります。再起動後もロックされるか確認してください');
+
+export async function openingWarning(token) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const status = await send(MSG.VAULT_STATUS);
+      if (status.lockFailed) return incompleteLockText();
+      if (S.epoch !== token || !status.initialized || status.locked) return t('lock.interrupted', null, '保管庫の状態が変わりました。もう一度ひらいてください');
+      return '';
+    } catch { /* Retry a lost reply once, then explain that the service may still be open. */ }
+  }
+  return t('lock.unknown', null, 'ロック状態を確認できません。保管庫がひらいたままの可能性があります。もう一度ひらいて確認してください');
+}
+
 const WRITES = new Set(VAULT_WRITES);
 let writesInFlight = 0;
 
 export async function call(type, payload) {
+  const token = liveToken();
   const write = WRITES.has(type);
   if (write && writesInFlight++ === 0) emit('saving', true);
   try {
     return await send(type, payload);
   } catch (e) {
-    if (e?.code === ERR.LOCKED) emit('locked');
+    if (e?.code === ERR.LOCKED && live(token)) emit('locked');
+    if (e?.code === ERR.CONFLICT && live(token)) emit('reload');
     throw e;
   } finally {
     if (write && --writesInFlight === 0) emit('saving', false);
@@ -275,6 +291,8 @@ export function removeItems(ids) {
 
 export function clearSecrets() {
   S.items = [];
+  S.defaultEmail = '';
+  S.vaults = [];
   S.trash = [];
   S.af = null;
   S.sel = null;

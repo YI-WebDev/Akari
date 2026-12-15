@@ -362,7 +362,7 @@ async function importBackup(pw) {
     const skipped = Number(res?.skippedAttachments) || 0;
     const skippedItems = Number(res?.skippedItems) || 0;
     if (my !== run) {
-      toast(t('{n} 件を読み込みました', { n: count }), skippedItems ? skippedItemsText(skippedItems) : skipped ? skippedText(skipped) : name);
+      toast(t('{n} 件を読み込みました', { n: count }), skippedSummary(skippedItems, skipped) || name);
       return;
     }
     renderDone({ backup: true, count, skipped, skippedItems, name });
@@ -527,6 +527,10 @@ async function doImport() {
 
 const skippedText = (n) => t('import.skippedAttachments', { n }, '添付ファイル {n} 件は読み込みませんでした');
 const skippedItemsText = (n) => t('import.skippedItems', { n }, 'アイテム {n} 件は読み込めませんでした');
+
+function skippedSummary(items, attachments) {
+  return [items && skippedItemsText(items), attachments && skippedText(attachments)].filter(Boolean).join(' · ');
+}
 
 export const resultText = (r) => t('{n} 件を追加 · 重複 {dup} · 無効 {bad}', { n: r.added, dup: r.duplicates, bad: r.invalid })
   + (r.passkeys ? ' · ' + t('パスキー {n}', { n: r.passkeys }) : '');

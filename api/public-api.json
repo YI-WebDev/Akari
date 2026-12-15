@@ -31,7 +31,7 @@
   },
   "menuView": {
     "renderOptions": ["root", "rows", "note", "onClose", "getHost", "t", "header", "search", "enterLabel", "altLabel"],
-    "returns": ["menu", "input", "setRows", "destroy"],
+    "returns": ["menu", "input", "key", "setRows", "destroy"],
     "defaultEnterLabel": "入力"
   },
   "storageKeys": {

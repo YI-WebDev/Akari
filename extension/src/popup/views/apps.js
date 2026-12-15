@@ -1,5 +1,5 @@
 import { MSG, ERR } from '../../shared/messages.js';
-import { call, itemById, replaceItem, errText, liveToken, live } from '../state.js';
+import { call, emit, itemById, mergeSaved, replaceItem, errText, liveToken, live } from '../state.js';
 import { t } from '../../shared/i18n.js';
 import { h, clear, icon } from './dom.js';
 import { toast, toastError } from './toast.js';
@@ -54,8 +54,10 @@ function detailRow(itemId, a, rerender) {
   async function remove(btn) {
     btn.disabled = true;
     const token = liveToken();
+    let saved;
     try {
-      await call(MSG.VAULT_UNLINK_APP, { itemId, exe: a.exe, signer: a.signer ?? null });
+      const res = await call(MSG.VAULT_UNLINK_APP, { itemId, exe: a.exe, signer: a.signer ?? null, expectedUpdatedAt: itemById(itemId)?.updatedAt });
+      saved = res?.item;
     } catch (e) {
       if (!live(token)) return;
       if (e?.code !== ERR.NOT_FOUND) {
@@ -66,7 +68,8 @@ function detailRow(itemId, a, rerender) {
     }
     if (!live(token)) return;
     const cur = itemById(itemId);
-    if (cur) replaceItem(withoutApp(cur, a));
+    if (cur) replaceItem(mergeSaved(saved, withoutApp(cur, a)));
+    if (!saved) emit('reload');
     rerender();
     toast(t('紐付けを外しました'), a.exe);
   }
@@ -122,13 +125,16 @@ export function createAppsEditor({ item = null, onDirty = () => {} } = {}) {
 
 /** After saving: unlink what the editor marked, from the item as it is stored now. Returns the latest item and the first error. */
 export async function unlinkMarked(saved, marked) {
+  const token = liveToken();
   let item = saved;
   let error = null;
   for (const a of marked) {
+    if (!live(token)) break;
     try {
-      const res = await call(MSG.VAULT_UNLINK_APP, { itemId: saved.id, exe: a.exe, signer: a.signer ?? null });
+      const res = await call(MSG.VAULT_UNLINK_APP, { itemId: saved.id, exe: a.exe, signer: a.signer ?? null, expectedUpdatedAt: item.updatedAt });
       item = res?.item ? { ...res.item, passkeys: res.item.passkeys ?? item.passkeys } : withoutApp(item, a);
     } catch (e) {
+      if (e?.code === ERR.CONFLICT || e?.code === ERR.LOCKED) return { item, error: e };
       if (e?.code === ERR.NOT_FOUND) item = withoutApp(item, a);
       else error ??= e;
     }

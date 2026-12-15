@@ -6,7 +6,7 @@
 //   node scripts/quality/format.mjs [--json]
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { ROOT, gitFiles } from './lib.mjs';
+import { ROOT, gitFiles, isMain } from './lib.mjs';
 
 const TEXT = /\.(m?js|json|md|css|html|ya?ml|toml|rs|txt)$/i;
 const SKIP = [/^tests\/fixtures\//, /^extension\/src\/third_party\//, /^extension\/src\/shared\/psl-data\.js$/, /^node_modules\//, /(^|\/)package-lock\.json$/, /\.d\.ts$/];
@@ -36,7 +36,7 @@ function files() {
   return gitFiles().filter((f) => TEXT.test(f) && !SKIP.some((re) => re.test(f)));
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   const problems = [];
   for (const f of files()) {
     let text;

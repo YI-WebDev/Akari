@@ -9,7 +9,7 @@
 | 3 | Desktop の `vendor/akari` を、この作業が main に入った後のコミットに固定し直す | D-DESK-3 | 不要 |
 | 4 | Actions を SHA に固定し、Dependabot で更新する | D-CI-1 | 不要 |
 | 5 | E2E のカバレッジを集める | D-COV-1 | 不要 |
-| 6 | Desktop の `keep.bin` 失効を再起動後も保つ | D-DESK-1 | 必要（セキュリティモデルの変更） |
+| 6 | Desktop 対応版への移行後も、旧版に戻す前の鍵削除を確認する | D-DESK-1 | 失効印の追加は承認済み |
 | 7 | ロックの通知を port にし、popup の例外を消す | D-ARCH-1 | 不要 |
 | 8 | UI 層の型エラーを画面ごとに 0 にする | D-TYPE-1 | 不要 |
 | 9 | `content/autofill.js` など複雑な関数を、テストを足しながら分ける | D-METRIC-1 | 不要 |

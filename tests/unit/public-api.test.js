@@ -56,6 +56,8 @@ test('menu view: the render options and the returned members hosts rely on', () 
     get(target, key) { if (typeof key === 'string') seen.add(key); return target[key]; },
   });
   const view = env.menuView.render(opts);
+  assert.ok(API.menuView.returns.includes('key'), 'Desktop routes keyboard events to the menu');
+  assert.equal(typeof view.key, 'function');
   for (const name of API.menuView.returns) assert.ok(name in view, `render() returns ${name}`);
   for (const name of API.menuView.renderOptions) assert.ok(seen.has(name), `render() reads opts.${name}`);
   const src = readFileSync(new URL('../../extension/src/content/menu-view.js', import.meta.url), 'utf8');
@@ -67,7 +69,7 @@ test('storage keys hosts spell out keep their values', () => {
 });
 
 test('the storage methods the vault service calls are the ones hosts must provide', () => {
-  const src = readFileSync(new URL('../../extension/src/background/vault-service.js', import.meta.url), 'utf8');
+  const src = ['vault-service', 'vault-items'].map((name) => readFileSync(new URL(`../../extension/src/background/${name}.js`, import.meta.url), 'utf8')).join('\n');
   const used = new Set([...src.matchAll(/\b(?:local|session)\.(\w+)\(/g)].map((m) => m[1]).filter((m) => m !== 'setAccessLevel'));
   assert.deepEqual([...used].filter((m) => !API.storageAreaMethods.includes(m)), [], 'a new storage method needs the hosts to provide it');
 });
