@@ -76,6 +76,10 @@ class El {
     if (!this.listeners.has(type)) this.listeners.set(type, []);
     this.listeners.get(type).push(fn);
   }
+  removeEventListener(type, fn) {
+    const list = this.listeners.get(type) || [];
+    if (list.includes(fn)) list.splice(list.indexOf(fn), 1);
+  }
   attachShadow() {
     const root = new El('#shadow-root', this.ownerDocument);
     root.host = this;
@@ -102,7 +106,8 @@ export const keydown = (key, init = {}) => event('keydown', { key, ...init });
 
 export function browser({ menuView = new URL('menu-view.js', CONTENT) } = {}) {
   const env = { now: 1000, hit: null, observers: [] };
-  const document = { visibilityState: 'visible' };
+  const document = new El('#document', null);
+  document.visibilityState = 'visible';
   document.createElement = (tag) => new El(tag, document);
   document.documentElement = new El('html', document);
   document.body = document.documentElement.appendChild(new El('body', document));
@@ -123,7 +128,7 @@ export function browser({ menuView = new URL('menu-view.js', CONTENT) } = {}) {
   }
 
   const context = vm.createContext({
-    document, IntersectionObserver, CSSStyleSheet,
+    document, IntersectionObserver, CSSStyleSheet, setTimeout,
     performance: { now: () => env.now },
     getComputedStyle: (n) => ({ opacity: n.opacity }),
   });

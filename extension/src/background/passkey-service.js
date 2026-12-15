@@ -1,3 +1,4 @@
+import { nextUpdatedAt } from '../lib/vault/common.js';
 import { register } from './router.js';
 import { AkariError } from '../shared/errors.js';
 import * as vaultService from './vault-service.js';
@@ -348,8 +349,6 @@ export function createPasskeyService({ chrome, vault }) {
     const cred = await createCredential({
       rpId: req.rpId,
       userHandle: fromB64url(req.user.id),
-      userName: req.user.name,
-      userDisplayName: req.user.displayName,
       clientDataHash: await sha256(clientDataJSON),
       uv: entry.verifiedAt != null,
     });
@@ -386,7 +385,7 @@ export function createPasskeyService({ chrome, vault }) {
         createdAt: now,
         lastUsedAt: null,
       });
-      item.updatedAt = now;
+      item.updatedAt = nextUpdatedAt(item, now);
     });
 
     return {

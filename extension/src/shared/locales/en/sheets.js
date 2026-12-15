@@ -1,4 +1,5 @@
 export default {
+  'settings.removalCommitted': 'The vault will no longer lock. Reopen it to check its status.',
   '設定': 'Settings',
   'vaults.title': 'Vaults',
   'インポート': 'Import',
@@ -305,6 +306,9 @@ export default {
   'editor.discardSince': 'Discard edits since saving? The item is saved.',
   'editor.discardSinceFiles': 'Discard edits and queued files ({n})? Item is saved.',
   'err.quota': 'Over the attachment limit (5 MB a file · 10 files · 32 MB in all)',
+  'err.newer': 'This vault was saved by a newer version of Akari. Update Akari',
+  'err.reopen': 'The vault changed elsewhere. Unlock it again',
+  'err.conflict': 'This item was changed in another window. Open it again before editing',
   'editor.dropFailed': 'Close without the files not added ({n})? The item is saved.',
   'editor.dropFailedYes': 'Close without them',
   'gate.opening': 'Opening the vault…',

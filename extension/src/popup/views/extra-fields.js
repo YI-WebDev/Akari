@@ -1,6 +1,6 @@
 import { LIMITS, extraKind } from '../../shared/item-types.js';
 import { t } from '../../shared/i18n.js';
-import { parseOtpauthUri, normalizeSecret, isValidSecret } from '../../lib/totp.js';
+import { parseOtpauthUri, normalizeSecret, isValidSecret, isLegacyStoredSecret } from '../../lib/totp.js';
 import { itemById } from '../state.js';
 import { h, clear, icon, svgEl, isComposing } from './dom.js';
 import { formatIsoDate, parseDateInput } from './format.js';
@@ -27,16 +27,20 @@ const lineError = () => t('改行を含む値は使えません（1 行で入力
 const multiLine = (s) => str(s).trim().includes('\n');
 const oneLine = (s) => str(s).replace(/\r\n?|\n/g, ' ');
 
-function parseTotpValue(text) {
+function parseTotpValue(text, stored = false) {
   const s = str(text).trim();
-  if (/^otpauth:/i.test(s)) return { cfg: parseOtpauthUri(s), value: s };
+  if (/^otpauth:/i.test(s)) return { cfg: parseOtpauthUri(s, { stored }), value: s };
   const secret = normalizeSecret(s);
-  if (!isValidSecret(secret)) throw new Error(t('秘密鍵の形式が正しくありません（Base32 の英字と 2〜7 の数字）'));
+  if (!isValidSecret(secret) && !(stored && isLegacyStoredSecret(s))) throw new Error(t('秘密鍵の形式が正しくありません（Base32 の英字と 2〜7 の数字）'));
   return { cfg: { secret, algorithm: 'SHA1', digits: DEFAULT_DIGITS, period: DEFAULT_PERIOD, issuer: '', label: '' }, value: secret };
 }
 
-function tryTotp(text) {
-  try { return parseTotpValue(text); } catch { return null; }
+function tryTotp(text, stored = false) {
+  try { return parseTotpValue(text, stored); } catch { return null; }
+}
+
+function rowTotp(entry, text) {
+  return tryTotp(text, entry.storedTotp !== null && entry.storedTotp === text.trim());
 }
 
 function totpError(text) {
@@ -204,7 +208,7 @@ export function createExtrasEditor({ list = [], errs, onDirty = () => {}, type =
       const v = srcText(entry, input).trim();
       if (!v) { setErr(entry, ''); return; }
       if (multiLine(v)) { setErr(entry, lineError()); return; }
-      const parsed = tryTotp(v);
+      const parsed = rowTotp(entry, v);
       if (!parsed) { setErr(entry, totpError(v)); return; }
       entry.totp = parsed;
       touch(entry);
@@ -222,7 +226,7 @@ export function createExtrasEditor({ list = [], errs, onDirty = () => {}, type =
     input.addEventListener('paste', () => setTimeout(accept, 0));
     input.addEventListener('blur', () => { if (entry.touched) accept(); });
     entry.valueEl = input;
-    return guardMask(entry, input, (v) => !v.trim() || (!multiLine(v) && !!tryTotp(v)), [input]);
+    return guardMask(entry, input, (v) => !v.trim() || (!multiLine(v) && !!rowTotp(entry, v)), [input]);
   }
 
   function renderControl(entry, initial) {
@@ -280,7 +284,7 @@ export function createExtrasEditor({ list = [], errs, onDirty = () => {}, type =
     } else if (kind === 'totp' && multiLine(text)) {
       err = lineError();
     } else if (kind === 'totp' && text.trim()) {
-      entry.totp = tryTotp(text);
+      entry.totp = rowTotp(entry, text);
       if (entry.totp) shown = '';
       else err = totpError(text);
     }
@@ -296,6 +300,7 @@ export function createExtrasEditor({ list = [], errs, onDirty = () => {}, type =
     const uid = ++seq;
     const entry = {
       uid, kind: kind || extraKind(x), stored: str(x?.value), touched: fresh, totp: null, tv: null,
+      storedTotp: !fresh && extraKind(x) === 'totp' ? str(x?.value).trim() : null,
       valueEl: null, focusTarget: null, noteLogin: fresh, carry: null,
     };
     entry.errKey = 'x:' + uid;
@@ -335,7 +340,10 @@ export function createExtrasEditor({ list = [], errs, onDirty = () => {}, type =
     entry.row = h('div', { class: 'ed-row xf-row', dataset: { x: String(uid) } },
       h('div', { class: 'xf-name' }, labelIn, entry.kindBtn),
       h('div', { class: 'ed-ctl' }, entry.field, err, entry.note));
-    if (entry.kind === 'totp' && entry.stored) entry.totp = tryTotp(entry.stored);
+    if (entry.kind === 'totp' && entry.stored) {
+      entry.totp = rowTotp(entry, entry.stored);
+      if (!entry.totp) entry.maskUntilValid = true;
+    }
     renderControl(entry, entry.totp ? '' : entry.stored);
     return entry;
   }
@@ -470,7 +478,7 @@ export function createExtrasEditor({ list = [], errs, onDirty = () => {}, type =
       const v = src.trim();
       if (!v) return { value: '' };
       if (multiLine(v)) return { error: lineError() };
-      const parsed = tryTotp(v);
+      const parsed = rowTotp(entry, v);
       return parsed ? { value: parsed.value } : { error: totpError(v) };
     }
     if (entry.kind === 'date') {
@@ -524,7 +532,7 @@ export function extraDetailRows(it, ctx) {
     const label = str(x.label) || t('detail.extraUntitled', null, '（無題の項目）');
     const get = () => str(itemById(it.id)?.extra?.[i]?.value);
     if (kind === 'totp' && value) {
-      const parsed = tryTotp(value);
+      const parsed = tryTotp(value, true);
       rows.push(parsed
         ? totpDetailRow(label, parsed.cfg, key, ctx)
         : ctx.secretRow({ key, label, get, multiline: value.includes('\n') }));

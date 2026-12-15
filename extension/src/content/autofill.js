@@ -17,6 +17,7 @@
     try {
       previous.dispose();
     } catch {
+      // already removed, or the extension context is gone; nothing left to undo
     }
   }
 
@@ -104,6 +105,7 @@
         return false;
       }
     } catch {
+      // getComputedStyle can throw on detached nodes: treated as not visible below
     }
     const r = el.getBoundingClientRect();
     return r.width >= 8 && r.height >= 8 && r.right + scrollX > 0 && r.bottom + scrollY > 0;
@@ -381,6 +383,7 @@
       if (target.password && password && fillField(target.password, password)) lastFilled = target.password;
       if (lastFilled) lastFilled.focus({ preventScroll: true });
     } catch {
+      // a field that throws on input or focus is left as is; `filling` is reset in finally
     } finally {
       filling = false;
     }
@@ -585,6 +588,7 @@
       fillField(input, res.data.email);
       input.focus({ preventScroll: true });
     } catch {
+      // a field that throws on input or focus is left as is; `filling` is reset in finally
     } finally {
       filling = false;
     }
@@ -619,6 +623,7 @@
       }
       input.focus({ preventScroll: true });
     } catch {
+      // a field that throws on input or focus is left as is; `filling` is reset in finally
     } finally {
       filling = false;
     }
@@ -661,6 +666,7 @@
       }
       input.focus({ preventScroll: true });
     } catch {
+      // a field that throws on input or focus is left as is; `filling` is reset in finally
     } finally {
       filling = false;
     }
@@ -814,6 +820,7 @@
       targets.forEach((el, i) => fillField(el, targets.length === 1 ? code : code[i]));
       targets[targets.length - 1].focus({ preventScroll: true });
     } catch {
+      // a field that throws on input or focus is left as is; `filling` is reset in finally
     } finally {
       filling = false;
     }
@@ -1130,6 +1137,7 @@
     try {
       chrome.runtime.onMessage.removeListener(onMessage);
     } catch {
+      // already removed, or the extension context is gone; nothing left to undo
     }
     for (const h of hosts) h.remove();
     hosts.clear();

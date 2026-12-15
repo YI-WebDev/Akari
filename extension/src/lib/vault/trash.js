@@ -1,12 +1,12 @@
 import { DAY_MS } from '../../shared/time.js';
 import { AkariError } from '../../shared/errors.js';
 import { ERR } from '../../shared/messages.js';
-import { isObject } from './common.js';
+import { isObject, isFiniteNumber, nextUpdatedAt } from './common.js';
 
 export const TRASH_DAYS = 30;
 export const TRASH_MS = TRASH_DAYS * DAY_MS;
 
-const isLive = (entry, nowMs) => isObject(entry) && Number.isFinite(entry.deletedAt) && nowMs - entry.deletedAt < TRASH_MS;
+const isLive = (entry, nowMs) => isObject(entry) && isFiniteNumber(entry.deletedAt) && nowMs - entry.deletedAt < TRASH_MS;
 
 export function pruneTrash(data, nowMs = Date.now()) {
   if (!Array.isArray(data.trash)) {
@@ -58,6 +58,7 @@ export function restoreItems(data, ids, nowMs = Date.now()) {
     if (!wantedIds.has(entry.id) || takenIds.has(entry.id)) return true;
     const { deletedAt: _deletedAt, ...rest } = entry;
     const item = withoutTakenPasskeys(rest, [...data.items, ...restored]);
+    item.updatedAt = nextUpdatedAt(item, nowMs);
     if (!data.vaults.some((v) => v.id === item.vault)) item.vault = data.vaults[0].id;
     restored.push(item);
     takenIds.add(item.id);

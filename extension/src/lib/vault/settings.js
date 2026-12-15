@@ -8,7 +8,13 @@ export const SETTING_RULES = Object.freeze({
   theme: (v) => ['dark', 'light', 'auto'].includes(v),
 });
 
+/**
+ * Stored settings with every unknown or invalid value replaced by its default.
+ * @param {unknown} stored
+ * @returns {import('../../shared/types').Settings}
+ */
 export function cleanSettings(stored) {
+  /** @type {import('../../shared/types').Settings} */
   const out = { ...DEFAULT_SETTINGS };
   if (isObject(stored)) {
     for (const [key, ok] of Object.entries(SETTING_RULES)) if (ok(stored[key])) out[key] = stored[key];

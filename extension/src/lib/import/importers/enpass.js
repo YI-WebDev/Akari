@@ -7,6 +7,7 @@ const KINDS = {
   travel: '旅行', computer: 'コンピューター', misc: 'その他', document: 'ドキュメント',
 };
 
+/** @type {Array<[RegExp, string]>} Enpass template name → item type. */
 const TEMPLATES = [
   [/wi-?fi|wireless|router/, 'wifi'], [/database/, 'database'], [/ssh/, 'sshKey'], [/server|hosting/, 'server'],
   [/\bapi|apikey|apicredential/, 'apiCredential'], [/passport/, 'passport'], [/driv/, 'driverLicense'],

@@ -32,6 +32,8 @@ async function closeSettings() {
 }
 
 test('setup without a password: confirm, then the vault opens and has no lock button', async () => {
+  await page.fill('#setupPw', MASTER);
+  await page.fill('#setupPw2', MASTER);
   await page.click('#noPwOpen');
   assert.equal(await page.isVisible('#noPwConfirm'), true);
   assert.equal(await page.isVisible('#setupForm'), false);
@@ -43,6 +45,8 @@ test('setup without a password: confirm, then the vault opens and has no lock bu
   await page.click('#noPwCreate');
   await page.waitForSelector('#app[data-phase="main"]', { timeout: 30000 });
   assert.equal(await page.isVisible('#lockBtn'), false);
+  assert.equal((await page.inputValue('#setupPw')).length, 0);
+  assert.equal((await page.inputValue('#setupPw2')).length, 0);
   assert.deepEqual((await status()).data, { initialized: true, locked: false, passwordless: true });
 
   await page.reload();

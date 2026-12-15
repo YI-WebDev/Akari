@@ -252,6 +252,7 @@ export function tableOf(src, name) {
     else if (v === ')' || v === ']' || v === '}') depth--;
     else if (v === ';' && depth === 0) break;
   }
+  // eslint-disable-next-line no-new-func -- evaluates a literal taken from our own locale source
   return new Function(`"use strict"; return (${src.slice(tokens[at + 2].pos, tokens[k].pos)});`)();
 }
 

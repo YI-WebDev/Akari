@@ -1,6 +1,6 @@
 import { checkRecord, openVaultRecord } from './record.js';
 import { checkData } from './schema.js';
-import { invalid, isObject, isHue, clampTs, MAX_VAULT_ID_LENGTH } from './common.js';
+import { invalid, isObject, isInt, isHue, clampTs, MAX_VAULT_ID_LENGTH } from './common.js';
 import { makeItem, validateItem } from './items.js';
 import { normalizeAttachments } from './attachments.js';
 import { ATTACHMENT_LIMITS } from '../../shared/messages.js';
@@ -41,14 +41,12 @@ export function parseBackup(json) {
   } catch {
     throw invalid('Not an Akari backup file');
   }
-  if (!isObject(obj) || obj.format !== BACKUP_FORMAT || !Number.isInteger(obj.version) || obj.version < 1
+  if (!isObject(obj) || obj.format !== BACKUP_FORMAT || !isInt(obj.version) || obj.version < 1
     || (obj.attachments !== undefined && !isObject(obj.attachments))) {
     throw invalid('Not an Akari backup file');
   }
   if (obj.version > MAX_BACKUP_VERSION) {
-    const e = invalid('Backup from a newer version of Akari');
-    e.newer = true;
-    throw e;
+    throw invalid('Backup from a newer version of Akari', { newer: true });
   }
   return {
     version: obj.version,
@@ -99,15 +97,20 @@ export function normalizeData(data, nowMs = Date.now()) {
   for (const v of data.vaults.map(normalizeVault)) if (v && !vaults.has(v.id)) vaults.set(v.id, v);
   const items = new Map();
   const skippedAttachments = new Map();
+  // Items this version cannot read are not imported, but counted, so the user is told (SECURITY-INVARIANTS.md S-6).
+  let skippedItems = 0;
   for (const raw of data.items) {
     try {
       const { item, skipped } = normalizeImportedItem(raw, nowMs);
       items.set(item.id, item);
       skippedAttachments.set(item.id, skipped);
-    } catch { }
+    } catch {
+      skippedItems++;
+    }
   }
   return {
     vaults: [...vaults.values()], items: [...items.values()], updatedAt: clampTs(data.updatedAt, nowMs, nowMs), skippedAttachments,
+    skippedItems,
     defaultEmail: cleanEmail(data.defaultEmail),
   };
 }

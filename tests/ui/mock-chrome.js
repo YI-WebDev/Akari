@@ -48,11 +48,11 @@
     'bankAccount', 'cryptoWallet', 'driverLicense', 'medicalRecord', 'membership', 'passport', 'rewardProgram', 'socialSecurity'];
   var SSH_PRIVATE = [
     '-----BEGIN OPENSSH PRIVATE KEY-----',
-    'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW',
-    'QyNTUxOQAAACDk2Ld0ZXN0LWtleS1mb3ItYWthcmktc2NyZWVuc2hvdHMAAAAAAAAAAAAA',
-    'AJgQe8VbEHvFWwAAAAtzc2gtZWQyNTUxOQAAACDk2Ld0ZXN0LWtleS1mb3ItYWthcmktc2',
-    'NyZWVuc2hvdHMAAAAAAAAAAAAAAEBkdW1teS1wcml2YXRlLWtleS1ub3QtYS1yZWFsLWtl',
-    'eQAAAA9oYXJ1a2FAbW9yaS1tYnABAgMEBQ==',
+    'b3BlbnNzaC1rZXktdjEAQWthcmkgVUkgcGxhY2Vob2xkZXIsIG5vdCBhIGtleS4gQWthcm',
+    'kgVUkgcGxhY2Vob2xkZXIsIG5vdCBhIGtleS4gQWthcmkgVUkgcGxhY2Vob2xkZXIsIG5v',
+    'dCBhIGtleS4gQWthcmkgVUkgcGxhY2Vob2xkZXIsIG5vdCBhIGtleS4gQWthcmkgVUkgcG',
+    'xhY2Vob2xkZXIsIG5vdCBhIGtleS4gQWthcmkgVUkgcGxhY2Vob2xkZXIsIG5vdCBhIGtl',
+    'eS4gQWthcmkgVUkgcGxhY2Vob2xkZXIsIG5v',
     '-----END OPENSSH PRIVATE KEY-----',
     '',
   ].join('\n');

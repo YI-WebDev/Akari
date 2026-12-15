@@ -1,0 +1,102 @@
+# Quality gates for Akari (docs/quality/QUALITY-GATES.md lists what each job proves and how to run it locally).
+# Third-party code: only GitHub's own actions, by major version. Pinning them to commit SHAs is tracked as
+# D-CI-1 in docs/quality/TECHNICAL-DEBT.md.
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TZ: Asia/Tokyo
+  LANG: ja_JP.UTF-8
+  NODE_VERSION: '22'
+
+jobs:
+  static:
+    name: lint, architecture, types, metrics, secrets, format, coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: ESLint (syntax errors fail here too)
+        run: npm run lint
+      - name: Quality report (architecture, metrics, checkJs, coverage, secrets, format)
+        run: node scripts/quality/report.mjs --out quality-report.json --md quality-report.md
+      - name: Job summary
+        if: always()
+        run: test -f quality-report.md && cat quality-report.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quality-report
+          path: quality-report.json
+          if-no-files-found: warn
+          retention-days: 90
+
+  unit:
+    name: unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm test
+
+  e2e:
+    name: end-to-end (Chromium, ja, Asia/Tokyo)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Run E2E
+        run: |
+          export CHROME_PATH="$(node -e "import('playwright').then(p => console.log(p.chromium.executablePath()))")"
+          npm run e2e
+
+  audit:
+    name: dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: npm ci --ignore-scripts
+      - name: npm audit (dev dependencies only; the extension ships no npm packages)
+        run: npm audit --audit-level=moderate
+      - name: Vendored libraries match their recorded versions
+        run: node --test tests/unit/third-party.test.js

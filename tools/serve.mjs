@@ -25,7 +25,7 @@ async function resolveFile(urlPath) {
     const s = await stat(abs);
     if (s.isFile()) return abs;
     if (s.isDirectory()) return join(abs, 'index.html');
-  } catch { }
+  } catch { /* not found: answered 404 below */ }
   return null;
 }
 

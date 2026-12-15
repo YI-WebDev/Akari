@@ -70,6 +70,8 @@ export const ERR = Object.freeze({
   ALREADY_INITIALIZED: 'ALREADY_INITIALIZED',
   LOCKED: 'LOCKED',
   BAD_PASSWORD: 'BAD_PASSWORD',
+  PASSWORD_CHANGED: 'PASSWORD_CHANGED',
+  ALARM_UNAVAILABLE: 'ALARM_UNAVAILABLE',
   NOT_FOUND: 'NOT_FOUND',
   INVALID: 'INVALID',
   DOMAIN_MISMATCH: 'DOMAIN_MISMATCH',
@@ -82,6 +84,8 @@ export const ERR = Object.freeze({
   SECURITY: 'SECURITY',
   UV_REQUIRED: 'UV_REQUIRED',
   QUOTA: 'QUOTA',
+  // The item changed since the caller read it (saveItem with expectedUpdatedAt). Added in 1.1; older callers never see it.
+  CONFLICT: 'CONFLICT',
 });
 
 export const ATTACHMENT_LIMITS = Object.freeze({
@@ -90,6 +94,27 @@ export const ATTACHMENT_LIMITS = Object.freeze({
   totalBytes: 32 * 1024 * 1024,
   name: 255,
 });
+
+/**
+ * Messages that change the stored vault data. The popup shows "saving" while one is in flight (popup/state.js).
+ * The one list of them: a new message that writes goes here.
+ */
+export const VAULT_WRITES = Object.freeze([
+  MSG.VAULT_SAVE_ITEM, MSG.VAULT_DELETE_ITEM, MSG.VAULT_DELETE_ITEMS, MSG.VAULT_RESTORE_ITEMS, MSG.VAULT_PURGE_ITEMS,
+  MSG.VAULT_DELETE_PASSKEY, MSG.VAULT_LINK_APP, MSG.VAULT_UNLINK_APP, MSG.VAULT_PENDING_PASSWORD, MSG.VAULT_ADD_ATTACHMENT,
+  MSG.VAULT_IMPORT, MSG.VAULT_IMPORT_ITEMS, MSG.VAULT_CHANGE_PASSWORD, MSG.VAULT_REMOVE_PASSWORD,
+  MSG.VAULT_CREATE_VAULT, MSG.VAULT_UPDATE_VAULT, MSG.VAULT_DELETE_VAULT, MSG.VAULT_SET_DEFAULT_EMAIL,
+]);
+
+/**
+ * Messages that count as the user using Akari: they push the auto-lock back (background/vault-service.js).
+ * Every write, plus the reads and settings a person does by hand. Status reads that pages poll are not here.
+ */
+export const USER_ACTIVITY = Object.freeze([
+  ...VAULT_WRITES,
+  MSG.VAULT_GET_ALL, MSG.VAULT_EXPORT, MSG.VAULT_EXPORT_PLAIN, MSG.SETTINGS_SET, MSG.ACTIVITY_PING,
+  MSG.BACKUP_SNOOZE, MSG.BACKUP_RECORD,
+]);
 
 export const NEVER_LOCK = -1;
 

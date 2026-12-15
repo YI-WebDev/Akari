@@ -2,7 +2,8 @@ import { MSG, ERR, NEVER_LOCK } from '../../shared/messages.js';
 import { send } from '../../shared/api.js';
 import { t } from '../../shared/i18n.js';
 import { platform } from '../../shared/platform.js';
-import { S, strengthOf, setPhase } from '../state.js';
+import { estimateStrength } from '../../lib/strength.js';
+import { S, openingWarning, clearSecrets, endEpoch, setPhase, setPasswordless, isNewerData, newerDataText } from '../state.js';
 import { h, clear, syncInert, icon } from './dom.js';
 import { shake, wait, reducedMotion } from './fx.js';
 import { setMeter } from './meter.js';
@@ -133,8 +134,7 @@ export function showGate(mode, { instant = false } = {}) {
     const focusDelay = instant ? FOCUS_DELAY_INSTANT_MS : FOCUS_DELAY_AFTER_FADE_IN_MS;
     setTimeout(() => $('lockInput').focus(), focusDelay);
   } else {
-    $('setupPw').value = '';
-    $('setupPw2').value = '';
+    clearSetupPasswords();
     updateSetup();
     status($('setupStatus'), '');
     const focusDelay = instant ? FOCUS_DELAY_INSTANT_MS : FOCUS_DELAY_AFTER_FADE_IN_MS;
@@ -181,7 +181,9 @@ async function unlock(e) {
     busy = false;
     $('lockSubmit').classList.remove('busy');
     field.classList.add('err');
-    status(st, err?.code === ERR.BAD_PASSWORD ? t('パスワードが違います') : t('解除できませんでした。もう一度入力してください'), { err: true });
+    const why = err?.code === ERR.BAD_PASSWORD ? t('パスワードが違います')
+      : isNewerData(err) ? newerDataText() : t('解除できませんでした。もう一度入力してください');
+    status(st, why, { err: true });
     shake(field);
     input.select();
     input.focus();
@@ -202,10 +204,10 @@ async function openWithoutPassword() {
   status(st, t('gate.opening', null, '保管庫をひらいています…'));
   try {
     await send(MSG.VAULT_UNLOCK, { masterPassword: '' });
-  } catch {
+  } catch (err) {
     busy = false;
     $('lockSubmit').classList.remove('busy');
-    status(st, t('保管庫を読み込めませんでした'), { err: true });
+    status(st, isNewerData(err) ? newerDataText() : t('保管庫を読み込めませんでした'), { err: true });
     return;
   }
   bootLine(t('gate.openKey', null, '鍵を読込'), t('gate.noPassword', null, 'パスワードなし'));
@@ -214,31 +216,46 @@ async function openWithoutPassword() {
 
 async function finish(st, { created }) {
   const push = bootQueue();
+  const token = S.epoch;
+  let warning;
   let count = 0;
   try {
     count = await hooks.load({
       onDecrypted: (vaults) => push(created ? t('保管庫を作成') : t('保管庫を復号'),
         (created ? ['AES-256-GCM'] : []).concat(vaults.map((v) => v.name)).join(' · ')),
     });
+    await push(t('アイテムを読込'), t('{n} 件', { n: count }));
+    await wait(LAST_LINE_PAUSE_MS);
+    warning = await openingWarning(token);
   } catch {
+    warning = t('保管庫を読み込めませんでした');
+    if ($('gate').dataset.mode === 'setup' && S.epoch === token) {
+      try {
+        await send(MSG.VAULT_LOCK);
+        warning = t('保管庫を読み込めませんでした。マスターパスワードで解除してください');
+      } catch {
+        warning = t('ロックできませんでした。保管庫はまだひらいています');
+      }
+    }
+  }
+  if (warning) {
+    endEpoch();
+    clearSecrets();
     bootClear();
     busy = false;
     $('lockSubmit').classList.remove('busy');
     $('setupSubmit').classList.remove('busy');
     $('noPwCreate')?.classList.remove('busy');
     if ($('gate').dataset.mode === 'setup') {
-      try { await send(MSG.VAULT_LOCK); } catch { }
       setPhase('locked');
       document.getElementById('app').dataset.phase = 'locked';
       showGate('lock');
-      status($('lockStatus'), t('保管庫を読み込めませんでした。マスターパスワードで解除してください'), { err: true });
+      status($('lockStatus'), warning, { err: true });
       return;
     }
-    status(st, t('保管庫を読み込めませんでした'), { err: true });
+    status(st, warning, { err: true });
     return;
   }
-  await push(t('アイテムを読込'), t('{n} 件', { n: count }));
-  await wait(LAST_LINE_PAUSE_MS);
   await leave();
   busy = false;
   $('lockSubmit').classList.remove('busy');
@@ -246,10 +263,17 @@ async function finish(st, { created }) {
   $('noPwCreate')?.classList.remove('busy');
 }
 
+function clearSetupPasswords() {
+  for (const id of ['setupPw', 'setupPw2']) {
+    const input = $(id);
+    if (input instanceof HTMLInputElement) input.value = '';
+  }
+}
+
 function setupState() {
   const a = $('setupPw').value;
   const b = $('setupPw2').value;
-  const st = strengthOf(a);
+  const st = estimateStrength(a);
   return { a, b, st, len: a.length >= 10, lv: st.level >= 2, match: !!a && a === b };
 }
 
@@ -260,6 +284,25 @@ function updateSetup() {
   $('chkLv').classList.toggle('ok', lv);
   $('chkMatch').classList.toggle('ok', match);
   $('setupSubmit').disabled = !(len && lv && match) || busy;
+}
+
+// The vault record can be committed before a later session or settings write fails.
+async function recoverSetup() {
+  let current;
+  try {
+    current = await send(MSG.VAULT_STATUS);
+  } catch {
+    // The setup form still shows the original failure if storage cannot be read either.
+    return false;
+  }
+  if (!current.initialized) return false;
+  clearSetupPasswords();
+  setPasswordless(current.passwordless);
+  setPhase('locked');
+  document.getElementById('app').dataset.phase = 'locked';
+  showGate('lock');
+  if (!current.passwordless) status($('lockStatus'), t('保管庫は作成済みです。マスターパスワードを入力してください'));
+  return true;
 }
 
 async function setup(e) {
@@ -286,6 +329,7 @@ async function setup(e) {
     await send(MSG.VAULT_SETUP, { masterPassword: a });
   } catch (err) {
     derive.remove();
+    if (await recoverSetup()) return;
     busy = false;
     $('setupSubmit').classList.remove('busy');
     showAlt(true);
@@ -293,8 +337,7 @@ async function setup(e) {
     status(st, err?.code === ERR.ALREADY_INITIALIZED ? t('すでに作成されています。開き直してください') : t('作成できませんでした'), { err: true });
     return;
   }
-  $('setupPw').value = '';
-  $('setupPw2').value = '';
+  clearSetupPasswords();
   derive.done(`${KDF} · ${secs(t0)}`);
   await finish(st, { created: true });
 }
@@ -319,11 +362,13 @@ async function setupWithoutPassword() {
     await send(MSG.VAULT_SETUP, { passwordless: true });
   } catch (err) {
     keyLine.remove();
+    if (await recoverSetup()) return;
     busy = false;
     $('noPwCreate').classList.remove('busy');
     status(st, err?.code === ERR.ALREADY_INITIALIZED ? t('すでに作成されています。開き直してください') : t('作成できませんでした'), { err: true });
     return;
   }
+  clearSetupPasswords();
   keyLine.done();
   await finish(st, { created: true });
 }
@@ -395,7 +440,7 @@ export function initGate({ load, enter }) {
   $('gateVersion').textContent = note;
   try {
     $('gateVersion').textContent = `v${chrome.runtime.getManifest().version} · ${note}`;
-  } catch { }
+  } catch { /* version label is cosmetic */ }
   $('lockForm').addEventListener('submit', unlock);
   $('lockReveal').addEventListener('pointerdown', (e) => e.preventDefault());
   $('lockReveal').addEventListener('click', () => {

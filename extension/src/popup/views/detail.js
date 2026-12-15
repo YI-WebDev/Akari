@@ -4,7 +4,7 @@ import {
 } from '../../shared/item-types.js';
 import { t } from '../../shared/i18n.js';
 import {
-  S, emit, call, setSel, itemById, vaultById, strengthOf, reuseOf, isWeak, copyText, forSave, replaceItem, mergeSaved, errText,
+  S, emit, call, setSel, itemById, vaultById, strengthOf, reuseOf, isWeak, replaceItem, mergeSaved, errText,
   liveToken, live,
 } from '../state.js';
 import { h, clear, icon, copyGlyph, brLines } from './dom.js';
@@ -20,6 +20,7 @@ import { toast, toastError } from './toast.js';
 import { extraDetailRows } from './extra-fields.js';
 import { attachmentsDetail } from './attachments.js';
 import { appsDetail } from './apps.js';
+import { copyText } from '../controllers/clipboard.js';
 
 let view = null;
 
@@ -130,7 +131,7 @@ async function toggleFav(id, btn) {
   btn.setAttribute('aria-pressed', String(next));
   btn.replaceChildren(icon('star', 14));
   try {
-    const res = await call(MSG.VAULT_SAVE_ITEM, { item: forSave({ ...it, fav: next }) });
+    const res = await call(MSG.VAULT_SAVE_ITEM, { item: { id, fav: next }, expectedUpdatedAt: it.updatedAt });
     if (!live(token)) return;
     const cur = itemById(id) || it;
     replaceItem(mergeSaved(res?.item, { ...cur, fav: next }));
@@ -170,7 +171,7 @@ async function settlePending(id, action, btns) {
   btns.forEach((b) => { b.disabled = true; });
   const token = liveToken();
   try {
-    const res = await call(MSG.VAULT_PENDING_PASSWORD, { id, action });
+    const res = await call(MSG.VAULT_PENDING_PASSWORD, { id, action, expectedUpdatedAt: cur.updatedAt });
     if (!live(token)) return;
     replaceItem(mergeSaved(res?.item, cur));
     if (action === 'confirm') {
@@ -259,7 +260,7 @@ async function restorePassword(id, password, btn) {
   btn.disabled = true;
   const token = liveToken();
   try {
-    const res = await call(MSG.VAULT_SAVE_ITEM, { item: { id, password } });
+    const res = await call(MSG.VAULT_SAVE_ITEM, { item: { id, password }, expectedUpdatedAt: cur.updatedAt });
     if (!live(token)) return;
     replaceItem(mergeSaved(res?.item, cur));
     emit('listChanged');
@@ -526,10 +527,10 @@ function passkeyEl(itemId, pk, rerender) {
     btn.disabled = true;
     const token = liveToken();
     try {
-      await call(MSG.VAULT_DELETE_PASSKEY, { itemId, credentialId: pk.credentialId });
+      const res = await call(MSG.VAULT_DELETE_PASSKEY, { itemId, credentialId: pk.credentialId, expectedUpdatedAt: itemById(itemId)?.updatedAt });
       if (!live(token)) return;
       const cur = itemById(itemId);
-      if (cur) replaceItem({ ...cur, passkeys: (cur.passkeys || []).filter((p) => p.credentialId !== pk.credentialId) });
+      if (cur) replaceItem(mergeSaved(res?.item, { ...cur, passkeys: (cur.passkeys || []).filter((p) => p.credentialId !== pk.credentialId) }));
       rerender();
       toast(t('パスキーを削除しました'), `${pk.rpId} · ${name}`);
     } catch (e) {

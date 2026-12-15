@@ -1,0 +1,43 @@
+{
+  "$comment": "What Akari Desktop (and any other host) may use from Akari. Akari checks this file against its code (tests/unit/public-api.test.js); Akari Desktop checks that it uses nothing outside it (its tests/unit/akari-contract.test.mjs). Changing or removing an entry is a breaking change: see docs/architecture/API-CONTRACTS.md and ADR 0007.",
+  "version": 1,
+  "modules": {
+    "background/router.js": ["register", "installRouter"],
+    "background/vault-service.js": ["isLocked", "readData", "mutateData", "touchActivity", "getSettings"],
+    "lib/totp.js": ["generateTotp"],
+    "lib/vault/backup.js": ["parseBackup", "MAX_BACKUP_CHARS"],
+    "lib/vault/record.js": ["openVaultRecord"],
+    "popup/state.js": ["S"],
+    "popup/views/dom.js": ["h", "clear", "svgEl"],
+    "popup/views/io.js": ["logLine", "setBusy"],
+    "popup/views/toast.js": ["toastError"],
+    "shared/domain.js": ["hostnameOf"],
+    "shared/errors.js": ["AkariError"],
+    "shared/i18n.js": ["getLocale", "resolveLocale"],
+    "shared/messages.js": ["MSG", "ERR", "NEVER_LOCK", "DEFAULT_SETTINGS"]
+  },
+  "sideEffectImports": {
+    "background/vault-service.js": "Importing it registers the vault message handlers with the router when chrome.storage.local exists."
+  },
+  "globals": {
+    "provided": {
+      "__akariMenuView": ["render"],
+      "__akariShadowUi": ["makeHost"],
+      "__akariI18n": ["t", "lang"]
+    },
+    "consumed": {
+      "__akariPlatform": "Platform in extension/src/shared/types.d.ts, read once by shared/platform.js"
+    }
+  },
+  "menuView": {
+    "renderOptions": ["root", "rows", "note", "onClose", "getHost", "t", "header", "search", "enterLabel", "altLabel"],
+    "returns": ["menu", "input", "key", "setRows", "destroy"],
+    "defaultEnterLabel": "入力"
+  },
+  "storageKeys": {
+    "KEEP_KEY": "akari.keep"
+  },
+  "storageAreaMethods": ["get", "set", "remove", "getKeys"],
+  "errorDetails": ["newer"],
+  "errorLegacyFlags": ["newer"]
+}

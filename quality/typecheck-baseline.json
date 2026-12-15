@@ -1,0 +1,27 @@
+{
+  "total": 141,
+  "perFile": {
+    "extension/src/content/autofill.js": 14,
+    "extension/src/passkey/passkey.js": 22,
+    "extension/src/popup/controllers/keyboard.js": 4,
+    "extension/src/popup/controllers/view.js": 2,
+    "extension/src/popup/popup.js": 5,
+    "extension/src/popup/views/attachments.js": 1,
+    "extension/src/popup/views/dom.js": 4,
+    "extension/src/popup/views/editor.js": 3,
+    "extension/src/popup/views/export.js": 2,
+    "extension/src/popup/views/extra-fields.js": 2,
+    "extension/src/popup/views/generator.js": 8,
+    "extension/src/popup/views/health.js": 1,
+    "extension/src/popup/views/import.js": 4,
+    "extension/src/popup/views/io.js": 1,
+    "extension/src/popup/views/list.js": 5,
+    "extension/src/popup/views/lock.js": 15,
+    "extension/src/popup/views/meter.js": 1,
+    "extension/src/popup/views/settings.js": 33,
+    "extension/src/popup/views/toast.js": 1,
+    "extension/src/popup/views/trash.js": 4,
+    "extension/src/popup/views/type-menu.js": 1,
+    "extension/src/popup/views/vaults.js": 8
+  }
+}

@@ -2,7 +2,7 @@ import { toB64, fromB64, randomBytes } from '../../shared/bytes.js';
 import {
   PBKDF2_ITERATIONS, deriveKek, generateDek, wrapDek, unwrapDek, encryptJson, decryptJson,
 } from '../crypto.js';
-import { invalid, isObject, isBox } from './common.js';
+import { invalid, isObject, isInt, isBox } from './common.js';
 import { migrateData } from './schema.js';
 
 export const VAULT_VERSION = 1;
@@ -15,7 +15,7 @@ function saltOf(record) {
   try {
     const salt = fromB64(record.kdf.salt);
     if (salt.length >= MIN_SALT_BYTES) return salt;
-  } catch { }
+  } catch { /* falls through to the INVALID error below */ }
   throw invalid('Malformed vault salt');
 }
 
@@ -29,7 +29,7 @@ const RECORD_FORMATS = new Map([
 ]);
 
 function formatOf(record) {
-  const format = isObject(record) ? RECORD_FORMATS.get(record.version) : null;
+  const format = isObject(record) && isInt(record.version) ? RECORD_FORMATS.get(record.version) : null;
   const isSupported = format && isObject(record.kdf) && format.valid(record.kdf) && isBox(record.wrappedKey) && isBox(record.data);
   if (!isSupported) throw invalid('Unsupported vault record');
   return format;

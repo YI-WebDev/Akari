@@ -1,5 +1,6 @@
 import { MSG, ERR, DEFAULT_SETTINGS, NEVER_LOCK } from '../../shared/messages.js';
-import { S, on, emit, call, strengthOf, errText, liveToken, live, setSettings, putSetting, setDefaultEmail } from '../state.js';
+import { estimateStrength } from '../../lib/strength.js';
+import { S, on, emit, call, errText, liveToken, live, setSettings, putSetting, setDefaultEmail } from '../state.js';
 import { syncInert, keepFocus, isComposing } from './dom.js';
 import { shake } from './fx.js';
 import { setMeter } from './meter.js';
@@ -199,7 +200,7 @@ async function setSetting(key, raw) {
     setCmd(`akari config set ${CMD_VALUES[key](value)}`);
     emit('settingsChanged', key);
     if (key === 'language') {
-      try { sessionStorage.setItem(REOPEN_KEY, 'settings'); } catch { }
+      try { sessionStorage.setItem(REOPEN_KEY, 'settings'); } catch { /* localStorage/sessionStorage may be unavailable (blocked, quota); the UI preference is optional */ }
       setTimeout(() => location.reload(), RELOAD_DELAY_MS);
     }
   } catch (e) {
@@ -272,11 +273,20 @@ function resetPwForm() {
 
 function updatePwMeter() {
   const v = $('pwNext').value;
-  const st = strengthOf(v);
+  const st = estimateStrength(v);
   setMeter($('pwMeter'), v ? st : {});
   $('pwChkLen').classList.toggle('ok', v.length >= 10);
   $('pwChkLv').classList.toggle('ok', !!v && st.level >= 2);
   $('pwChkMatch').classList.toggle('ok', !!v && v === $('pwConfirm').value);
+}
+
+function validPasswordChange({ adding, current, next, confirm }, fail) {
+  if (!adding && !current) return fail(t('いまのマスターパスワードを入力してください'), $('pwCurrent'));
+  if (next.length < 10) return fail(t('新しいパスワードは 10 文字以上にしてください'), $('pwNext'));
+  if (estimateStrength(next).level < 2) return fail(t('推測されやすいパスワードです。単語を足すか、記号や数字を混ぜてください'), $('pwNext'));
+  if (next !== confirm) return fail(t('確認用のパスワードが一致しません'), $('pwConfirm'));
+  if (!adding && next === current) return fail(t('いまと同じパスワードです'), $('pwNext'));
+  return true;
 }
 
 async function changePassword(e) {
@@ -287,16 +297,12 @@ async function changePassword(e) {
   const err = $('pwErr');
   const fail = (msg, el) => { err.textContent = msg; shake(el); el.focus(); };
   const adding = S.passwordless;
-  if (!adding && !current) return fail(t('いまのマスターパスワードを入力してください'), $('pwCurrent'));
-  if (next.length < 10) return fail(t('新しいパスワードは 10 文字以上にしてください'), $('pwNext'));
-  if (strengthOf(next).level < 2) return fail(t('推測されやすいパスワードです。単語を足すか、記号や数字を混ぜてください'), $('pwNext'));
-  if (next !== confirm) return fail(t('確認用のパスワードが一致しません'), $('pwConfirm'));
-  if (!adding && next === current) return fail(t('いまと同じパスワードです'), $('pwNext'));
+  if (!validPasswordChange({ adding, current, next, confirm }, fail)) return;
   const btn = $('pwSubmit');
   setBusy(btn, true);
   err.textContent = '';
+  const token = liveToken();
   try {
-    const token = liveToken();
     const res = await call(MSG.VAULT_CHANGE_PASSWORD, { current: adding ? '' : current, next });
     if (!live(token)) return;
     resetPwForm();
@@ -310,6 +316,11 @@ async function changePassword(e) {
     }
     toast(t('マスターパスワードを変更しました'), t('次回からは新しいパスワードでひらきます'));
   } catch (e2) {
+    if (e2?.code === ERR.PASSWORD_CHANGED) {
+      if (live(token) || S.phase === 'locked') emit('passwordCommitted');
+      return;
+    }
+    if (!live(token)) return;
     if (e2?.code === ERR.BAD_PASSWORD) fail(t('いまのマスターパスワードが違います'), $('pwCurrent'));
     else err.textContent = t('変更できませんでした（{why}）', { why: errText(e2) });
   } finally {
@@ -322,7 +333,7 @@ async function passwordChanged(passwordless) {
   emit('passwordlessChanged', passwordless);
   try {
     setSettings(await call(MSG.SETTINGS_GET));
-  } catch { }
+  } catch { /* the chips keep their previous values; the next settings load corrects them */ }
   syncChips();
   syncPasswordRow();
   emit('settingsChanged', 'autoLockMinutes');
@@ -378,6 +389,12 @@ async function removePassword(e) {
     $('pwToggle').focus();
   } catch (e2) {
     if (!live(token)) return;
+    if (e2?.code === ERR.PASSWORD_CHANGED) {
+      showRemoveForm(false);
+      await passwordChanged(true);
+      toastError(t('マスターパスワードを外しました'), t('settings.removalCommitted', null, '保管庫はロックされません。状態を確認するため、ひらき直してください'));
+      return;
+    }
     if (e2?.code === ERR.BAD_PASSWORD) fail(t('いまのマスターパスワードが違います'));
     else err.textContent = t('変更できませんでした（{why}）', { why: errText(e2) });
   } finally {
@@ -537,11 +554,15 @@ export function closeSettings() {
 }
 
 export function initSettings() {
+  on('passwordModeSynced', () => {
+    syncChips();
+    syncPasswordRow();
+  });
   const note = desktop ? t('暗号化して、この PC の中だけに保存します') : t('暗号化して、このブラウザの中だけに保存します');
   $('setVersion').textContent = `akari · ${note}`;
   try {
     $('setVersion').textContent = `akari v${chrome.runtime.getManifest().version} · ${note}`;
-  } catch { }
+  } catch { /* version label is cosmetic */ }
   addHostPage();
   if (desktop) chipOf('autoLockMinutes', 0).textContent = t('アプリを終了したとき');
   // The default email only feeds the menu on web pages.

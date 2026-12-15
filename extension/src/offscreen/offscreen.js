@@ -1,5 +1,6 @@
 function clearClipboard() {
   const ta = document.getElementById('clip');
+  if (!(ta instanceof HTMLTextAreaElement)) return false;
   const forceEmptyClipboardOnCopy = (e) => {
     e.clipboardData.setData('text/plain', '');
     e.preventDefault();

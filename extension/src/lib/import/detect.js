@@ -58,7 +58,7 @@ async function zipSource(bytes) {
   if (findEntry(entries, 'credentials.csv')) return 'dashlane';
   const jsonEntriesToProbe = entries.filter((x) => /\.json$/i.test(x.name) && x.size <= PROBE_MAX_BYTES).slice(0, PROBE_ENTRIES);
   for (const e of jsonEntriesToProbe) {
-    try { if (jsonSource(JSON.parse(await e.text())) === 'dashlane') return 'dashlane'; } catch { }
+    try { if (jsonSource(JSON.parse(await e.text())) === 'dashlane') return 'dashlane'; } catch { /* not JSON, or not Dashlane: keep probing; detection falls back to null */ }
   }
   return null;
 }

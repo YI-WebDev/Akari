@@ -7,6 +7,7 @@ import { t } from '../shared/i18n.js';
 
 const te = new TextEncoder();
 
+/** @type {import('openpgp').PartialConfig} */
 const WRITE_CONFIG = {
   preferredSymmetricAlgorithm: enums.symmetric.aes256,
   preferredCompressionAlgorithm: enums.compression.uncompressed,

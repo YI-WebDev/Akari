@@ -1,7 +1,7 @@
 import { toB64url, randomBytes } from '../../shared/bytes.js';
 import { AkariError } from '../../shared/errors.js';
 import { ERR, VAULT_LIMITS } from '../../shared/messages.js';
-import { invalid, isHue } from './common.js';
+import { invalid, isHue, nextUpdatedAt } from './common.js';
 import { trashItems } from './trash.js';
 
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
@@ -51,7 +51,7 @@ export function deleteVaultIn(data, id, { moveTo = null, deleteItems = false } =
     for (const it of data.items) {
       if (it.vault !== id) continue;
       it.vault = moveTo;
-      it.updatedAt = nowMs;
+      it.updatedAt = nextUpdatedAt(it, nowMs);
       moved++;
     }
   } else {

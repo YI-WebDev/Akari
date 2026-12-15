@@ -3,6 +3,7 @@ import { AkariError } from '../shared/errors.js';
 import { ERR, MSG } from '../shared/messages.js';
 import { sameSite, hostnameOf } from '../shared/domain.js';
 import { setLoginPassword } from '../lib/vault.js';
+import { nextUpdatedAt, checkItemVersion } from '../lib/vault/common.js';
 import { generatePassword } from '../lib/generator.js';
 import { generateTotp } from '../lib/totp.js';
 import { personName } from '../shared/item-types.js';
@@ -40,6 +41,7 @@ const identityName = (x) => x.fullName || personName(x.firstName, x.middleName, 
 
 const fieldLimit = (v) => (Number.isInteger(v) && v > 0 ? v : null);
 
+/** @param {{ minLength?: number, maxLength?: number }} [field] */
 export function suggestedLength({ minLength, maxLength } = {}) {
   const shortest = Math.max(SUGGESTED_MIN_LENGTH, fieldLimit(minLength) ?? SUGGESTED_MIN_LENGTH);
   const longest = Math.min(SUGGESTED_MAX_LENGTH, fieldLimit(maxLength) ?? SUGGESTED_MAX_LENGTH);
@@ -107,6 +109,7 @@ export function createAutofillService({ chrome, vault, now = Date.now }) {
         if (it) it.lastUsedAt = now();
       });
     } catch {
+      // "last used" is a hint for sorting; a locked or busy vault must not fail the fill itself
     }
   }
 
@@ -377,6 +380,7 @@ export function createAutofillService({ chrome, vault, now = Date.now }) {
     pending.set(tabId, {
       action,
       itemId: target ? target.id : undefined,
+      expectedUpdatedAt: target?.updatedAt,
       username: target ? target.username : user,
       password,
       host,
@@ -406,8 +410,9 @@ export function createAutofillService({ chrome, vault, now = Date.now }) {
       await vault.mutateData((draft) => {
         const existing = p.action === 'update' ? draft.items.find((i) => i.id === p.itemId && i.type === 'login') : null;
         if (existing) {
+          checkItemVersion(existing, p.expectedUpdatedAt);
           setLoginPassword(existing, p.password, now());
-          existing.updatedAt = now();
+          existing.updatedAt = nextUpdatedAt(existing, now());
           return;
         }
         draft.items.push(
@@ -423,9 +428,10 @@ export function createAutofillService({ chrome, vault, now = Date.now }) {
       });
     } catch (e) {
       if (e && e.code === ERR.LOCKED) pending.clear();
+      if (e?.code === ERR.CONFLICT && pending.get(tabId) === p) pending.delete(tabId);
       throw e;
     }
-    pending.delete(tabId);
+    if (pending.get(tabId) === p) pending.delete(tabId);
     await vault.touchActivity();
     return { saved: true, action: p.action };
   }
@@ -438,6 +444,7 @@ export function createAutofillService({ chrome, vault, now = Date.now }) {
       try {
         await chrome.action.openPopup();
       } catch {
+        // the tab or window may have closed meanwhile; the badge/popup is best-effort
       }
       return;
     }

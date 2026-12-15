@@ -36,7 +36,7 @@ export function migrateData(data, { newer = 'refuse' } = {}) {
   if (!Number.isInteger(from) || from < 0) throw invalid('Malformed vault schema');
   if (from > DATA_SCHEMA) {
     if (newer === 'keep') return data;
-    throw invalid('Vault data was written by a newer version of Akari');
+    throw invalid('Vault data was written by a newer version of Akari', { newer: true });
   }
   for (let v = from; v < DATA_SCHEMA; v++) MIGRATIONS[v](data);
   data.schema = DATA_SCHEMA;

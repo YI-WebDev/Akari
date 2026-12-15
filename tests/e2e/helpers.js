@@ -17,7 +17,12 @@ export async function launch() {
     executablePath: CHROME,
     headless: !process.env.HEADED,
     ignoreDefaultArgs: ['--disable-extensions'],
-    args: ['--enable-unsafe-extension-debugging'],
+    // The expectations are written against the Japanese UI and JST dates, so the browser gets those whatever the
+    // machine running the tests uses: --lang on Windows, LANGUAGE/LANG on Linux and macOS, plus the page locale and zone.
+    args: ['--enable-unsafe-extension-debugging', '--lang=ja'],
+    env: { ...process.env, LANG: 'ja_JP.UTF-8', LANGUAGE: 'ja', TZ: 'Asia/Tokyo' },
+    locale: 'ja-JP',
+    timezoneId: 'Asia/Tokyo',
   });
   const cdp = await context.browser().newBrowserCDPSession();
   const { id: extensionId } = await cdp.send('Extensions.loadUnpacked', { path: EXT_DIR });

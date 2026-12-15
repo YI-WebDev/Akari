@@ -1,5 +1,5 @@
 import { TYPE_IDS, typeOf, fieldLabel, isSecretKind } from '../../shared/item-types.js';
-import { invalid, isObject, clampTs } from './common.js';
+import { invalid, isObject, clampTs, nextUpdatedAt } from './common.js';
 import { FIELD_CAPS, makeItem, normalizeUrl, validateItem, normalizeFieldValue } from './items.js';
 import { passkeyFromImport } from './passkeys.js';
 
@@ -48,7 +48,7 @@ function salvageFields(type, item) {
         normalizeFieldValue(fd, value);
         kept[key] = value;
         continue;
-      } catch { }
+      } catch { /* the value does not fit the field: it is kept below as an extra field, not dropped */ }
     }
     if (value.trim()) moved.push({ label: fd ? fieldLabel(type, key) : key, value, secret: fd ? isSecretKind(fd.kind) : false });
   }
@@ -126,7 +126,7 @@ export async function addImportedItems(data, list, vaultId, nowMs = Date.now()) 
         const n = await takePasskeys(raw, same.passkeys);
         if (n) {
           out.passkeys += n;
-          same.updatedAt = Math.max(same.updatedAt || 0, nowMs);
+          same.updatedAt = nextUpdatedAt(same, nowMs);
         }
       }
       continue;

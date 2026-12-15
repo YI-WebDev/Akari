@@ -290,6 +290,8 @@ export default {
   'import.label.proton.yahoo': 'Yahoo',
   'import.label.proton.instagram': 'Instagram',
   'import.skippedAttachments': '{n} attachment(s) not imported',
+  'import.skippedItems': '{n} item(s) could not be read',
+  'import.skippedItemsWhy': 'This version of Akari cannot read their format',
   'import.skippedWhy': 'Data missing or over the size limit',
   '添付ファイルは含まれません。添付ファイルごと残すには Akari バックアップを選びます。': 'Attachments are not included. To keep them, choose Akari backup.',
 };

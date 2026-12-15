@@ -1,13 +1,11 @@
 import { send } from '../shared/api.js';
-import { MSG, ERR, DEFAULT_SETTINGS, DEFAULT_VAULTS, ATTACHMENT_LIMITS } from '../shared/messages.js';
+import { MSG, ERR, DEFAULT_SETTINGS, DEFAULT_VAULTS, ATTACHMENT_LIMITS, VAULT_WRITES } from '../shared/messages.js';
 import { estimateStrength } from '../lib/strength.js';
 import { passwordHealth, ISSUES, ACTION_ISSUES } from '../lib/health.js';
 import { typeOf, searchTextOf } from '../shared/item-types.js';
 import { t } from '../shared/i18n.js';
-import { platform } from '../shared/platform.js';
 import { groupIndex, normMap } from './views/format.js';
 import { compileQuery } from './search.js';
-import { toast, toastError } from './views/toast.js';
 
 export const S = {
   phase: 'boot',
@@ -39,10 +37,10 @@ try {
   if (typeof saved.vault === 'string') S.vault = saved.vault;
   if (typeof saved.type === 'string' && typeOf(saved.type)) S.type = saved.type;
   if (S.type !== 'all') S.filter = 'all';
-} catch { }
+} catch { /* localStorage/sessionStorage may be unavailable (blocked, quota); the UI preference is optional */ }
 
 export function saveUi() {
-  try { localStorage.setItem(UI_KEY, JSON.stringify({ filter: S.filter, sort: S.sort, vault: S.vault, type: S.type })); } catch { }
+  try { localStorage.setItem(UI_KEY, JSON.stringify({ filter: S.filter, sort: S.sort, vault: S.vault, type: S.type })); } catch { /* localStorage/sessionStorage may be unavailable (blocked, quota); the UI preference is optional */ }
 }
 
 export function setPhase(phase) {
@@ -151,28 +149,45 @@ export function setPasswordless(on) {
 export const liveToken = () => S.epoch;
 export const live = (token) => S.phase === 'main' && S.epoch === token;
 
-const WRITES = new Set([
-  MSG.VAULT_SAVE_ITEM, MSG.VAULT_DELETE_ITEM, MSG.VAULT_DELETE_ITEMS, MSG.VAULT_RESTORE_ITEMS, MSG.VAULT_PURGE_ITEMS,
-  MSG.VAULT_DELETE_PASSKEY, MSG.VAULT_ADD_ATTACHMENT, MSG.VAULT_IMPORT, MSG.VAULT_IMPORT_ITEMS, MSG.VAULT_CHANGE_PASSWORD,
-  MSG.VAULT_REMOVE_PASSWORD,
-  MSG.VAULT_CREATE_VAULT, MSG.VAULT_UPDATE_VAULT, MSG.VAULT_DELETE_VAULT, MSG.VAULT_SET_DEFAULT_EMAIL,
-]);
+export const incompleteLockText = () => t('lock.cleanupFailed', null, '保存した鍵を削除できなかった可能性があります。再起動後もロックされるか確認してください');
+
+export async function openingWarning(token) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const status = await send(MSG.VAULT_STATUS);
+      if (status.lockFailed) return incompleteLockText();
+      if (S.epoch !== token || !status.initialized || status.locked) return t('lock.interrupted', null, '保管庫の状態が変わりました。もう一度ひらいてください');
+      return '';
+    } catch { /* Retry a lost reply once, then explain that the service may still be open. */ }
+  }
+  return t('lock.unknown', null, 'ロック状態を確認できません。保管庫がひらいたままの可能性があります。もう一度ひらいて確認してください');
+}
+
+const WRITES = new Set(VAULT_WRITES);
 let writesInFlight = 0;
 
 export async function call(type, payload) {
+  const token = liveToken();
   const write = WRITES.has(type);
   if (write && writesInFlight++ === 0) emit('saving', true);
   try {
     return await send(type, payload);
   } catch (e) {
-    if (e?.code === ERR.LOCKED) emit('locked');
+    if (e?.code === ERR.LOCKED && live(token)) emit('locked');
+    if (e?.code === ERR.CONFLICT && live(token)) emit('reload');
     throw e;
   } finally {
     if (write && --writesInFlight === 0) emit('saving', false);
   }
 }
 
+/** True when the stored data was written by a newer Akari: retrying or retyping cannot help. */
+export const isNewerData = (e) => e?.details?.newer === true || e?.newer === true;
+
+export const newerDataText = () => t('err.newer', null, 'この保管庫は新しいバージョンの Akari で保存されています。Akari を更新してください');
+
 export function errText(e) {
+  if (isNewerData(e)) return newerDataText();
   switch (e?.code) {
     case ERR.BAD_PASSWORD: return t('パスワードが違います');
     case ERR.LOCKED: return t('ロックされています');
@@ -180,6 +195,8 @@ export function errText(e) {
     case ERR.INVALID: return t('入力内容を確認してください');
     case ERR.DOMAIN_MISMATCH: return t('このサイトのアイテムではありません');
     case ERR.NOT_EMPTY: return t('保管庫の中身が変わりました。もう一度選んでください');
+    case ERR.INVALID_STATE: return t('err.reopen', null, '保管庫が別の場所で変わりました。もう一度ロックを解除してください');
+    case ERR.CONFLICT: return t('err.conflict', null, 'このアイテムは別の画面で変更されました。開き直してから編集してください');
     case ERR.QUOTA: return t('err.quota', null, '添付の上限を超えます（1 ファイル 5 MB · 10 ファイル · 全体 32 MB）');
     default: return t('エラーが発生しました');
   }
@@ -274,6 +291,8 @@ export function removeItems(ids) {
 
 export function clearSecrets() {
   S.items = [];
+  S.defaultEmail = '';
+  S.vaults = [];
   S.trash = [];
   S.af = null;
   S.sel = null;
@@ -370,28 +389,3 @@ export function mergeSaved(saved, prev) {
   return { ...base, passkeys: base.passkeys ?? prev?.passkeys ?? [] };
 }
 
-const COPY_LABEL = { user: 'ユーザー名', pass: 'パスワード', totp: '認証コード', gen: '生成したパスワード' };
-
-export async function copyText(field, value, { label = null, secret = null } = {}) {
-  const sensitive = secret ?? field !== 'user';
-  try {
-    await platform.copy(value, { secret: sensitive });
-  } catch {
-    toastError(t('コピーできませんでした'));
-    return false;
-  }
-  const secs = Number(S.settings.clipboardClearSeconds) || 0;
-  const done = t('copy.done', { label: label != null ? label : t(COPY_LABEL[field]) }, '{label}をコピーしました');
-  let sub = null;
-  if (sensitive && secs > 0) {
-    try {
-      await call(MSG.CLIPBOARD_SCHEDULE_CLEAR, { seconds: secs });
-      sub = t('{n}秒後にクリップボードから自動で消去します', { n: secs });
-    } catch {
-      toastError(done, t('自動消去を設定できませんでした'));
-      return true;
-    }
-  }
-  toast(done, sub);
-  return true;
-}

@@ -61,6 +61,7 @@ export function typed(type) {
   };
 }
 
+/** @param {string} type @param {any[]} entries @param {LabelRule[]} rules */
 export function fromEntries(type, entries, rules) {
   const b = typed(type);
   const used = new Set();
@@ -83,6 +84,11 @@ export function fromEntries(type, entries, rules) {
 }
 
 const R = (...parts) => new RegExp(parts.join('|'), 'i');
+/**
+ * A field key and what finds its value: an entry id (string) or a label pattern (RegExp), tried in order.
+ * @typedef {[string, ...Array<string | RegExp>]} LabelRule
+ */
+/** @type {Record<string, LabelRule[]>} item type → rules. */
 export const LABEL_RULES = {
   card: [
     ['cardholder', R('holder', 'name on card', '名義')],

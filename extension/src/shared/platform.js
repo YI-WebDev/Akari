@@ -15,6 +15,7 @@ export function revokeDownloads() {
   for (const url of [...revokeTimers.keys()]) revoke(url);
 }
 
+/** @type {import('./types').Platform} */
 const extension = {
   kind: 'extension',
   can: Object.freeze({ autofill: true, passkeyPage: true, appFill: false, captureQr: true, startFromBackup: false }),
@@ -37,8 +38,6 @@ const extension = {
   settingsPage: null,
   lockNote: () => null,
 };
-
-const METHODS = ['saveFile', 'copy', 'captureQr', 'startFromBackup'];
 
 // name and desc are read each time they are shown, so the host can follow the UI language.
 function settingsPageOf(page) {
@@ -71,19 +70,27 @@ function lockNoteOf(injected) {
   };
 }
 
+/** @returns {import('./types').Platform} */
 function build(injected) {
   if (!injected || typeof injected !== 'object' || injected.kind !== 'desktop') return extension;
-  const out = { kind: 'desktop', can: { ...extension.can } };
-  const can = injected.can && typeof injected.can === 'object' ? injected.can : {};
-  for (const k of Object.keys(extension.can)) if (typeof can[k] === 'boolean') out.can[k] = can[k];
-  for (const k of METHODS) {
+  const given = injected.can && typeof injected.can === 'object' ? injected.can : {};
+  const can = { ...extension.can };
+  for (const k of Object.keys(extension.can)) if (typeof given[k] === 'boolean') can[k] = given[k];
+  // Each method is read once, here, and called with the host object as `this`.
+  const method = (k) => {
     const fn = injected[k];
-    out[k] = typeof fn === 'function' ? (...args) => fn.apply(injected, args) : extension[k];
-  }
-  out.settingsPage = settingsPageOf(injected.settingsPage);
-  out.lockNote = lockNoteOf(injected);
-  Object.freeze(out.can);
-  return out;
+    return typeof fn === 'function' ? (...args) => fn.apply(injected, args) : extension[k];
+  };
+  return {
+    kind: 'desktop',
+    can: Object.freeze(can),
+    saveFile: method('saveFile'),
+    copy: method('copy'),
+    captureQr: method('captureQr'),
+    startFromBackup: method('startFromBackup'),
+    settingsPage: settingsPageOf(injected.settingsPage),
+    lockNote: lockNoteOf(injected),
+  };
 }
 
 export const platform = Object.freeze(build(globalThis.__akariPlatform));

@@ -1,5 +1,5 @@
 import { typeOf, hasTemplate, fieldLabel } from '../../shared/item-types.js';
-import { S, visibleItems, itemById, copyText, looseResults } from '../state.js';
+import { S, visibleItems, itemById, looseResults } from '../state.js';
 import { editorOpen, requestClose } from '../views/editor.js';
 import { closeGenerator, isGenOpen } from '../views/generator.js';
 import { escapeSettings, isSettingsOpen } from '../views/settings.js';
@@ -12,6 +12,7 @@ import { MENUS, closeMenus, menuOpen, openMenuKey } from './menus.js';
 import { setPicking, pick, pickAll } from './picking.js';
 import { select, setQuery, flushTyping } from './view.js';
 import { isComposing } from '../views/dom.js';
+import { copyText } from './clipboard.js';
 
 const $ = (id) => document.getElementById(id);
 

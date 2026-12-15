@@ -97,7 +97,7 @@ const ALLOW = [
   { file: 'lib/import/importers/protonpass.js', within: 'LABELS', use: 'fallback', why: 'labels: import.label.proton.<key>' },
 
   { file: 'popup/views/format.js', within: 'GROUPS', use: 'key', why: 'list headings: groupName() is t(GROUPS[g])' },
-  { file: 'popup/state.js', within: 'COPY_LABEL', use: 'key', why: 'copyText(): t(COPY_LABEL[field])' },
+  { file: 'popup/controllers/clipboard.js', within: 'COPY_LABEL', use: 'key', why: 'copyText(): t(COPY_LABEL[field])' },
   { file: 'popup/views/export.js', within: 'FORMATS', use: 'key', why: 'format names: t(f.name), t(f.desc), t(f.title)' },
   { file: 'popup/views/import.js', within: 'AKARI', use: 'key', why: 'source name: t(s.name)' },
   { file: 'lib/strength.js', within: 'LABELS', use: 'key', why: 'strength names: t(LABELS[level])' },

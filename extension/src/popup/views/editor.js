@@ -1,4 +1,4 @@
-import { MSG } from '../../shared/messages.js';
+import { MSG, ERR } from '../../shared/messages.js';
 import {
   typeOf, typeLabel, fieldLabel, optionLabel, hasTemplate, isSecretKind, cardBrand, personName, LIMITS,
 } from '../../shared/item-types.js';
@@ -530,6 +530,20 @@ function collect() {
   };
 }
 
+async function uploadPendingFiles(mine, saved, queued) {
+  if (!queued) return { item: saved, failed: [], conflict: false };
+  const progress = (done, total) => {
+    if (E === mine) setFootNote(t('editor.storing', { done, total }, 'ファイルを保存中 {done}/{total} · 終わるまで閉じないでください'), 'run');
+  };
+  progress(0, queued);
+  try {
+    const up = await mine.attach.upload(saved.id, { onProgress: progress, expectedUpdatedAt: saved.updatedAt });
+    return { item: up.item ? mergeSaved(up.item, saved) : saved, failed: up.failed, conflict: !!up.conflict };
+  } catch (err) {
+    return { item: saved, failed: [{ name: '', message: errText(err) }], conflict: false };
+  }
+}
+
 async function save(e) {
   e.preventDefault();
   if (!E || E.busy) return;
@@ -578,7 +592,9 @@ async function save(e) {
     : { ...forSave(mine.original), ...r.value, attachments: mine.attach.kept() };
   let saved;
   try {
-    const res = await call(MSG.VAULT_SAVE_ITEM, { item: payload });
+    // An existing item is saved only if nobody changed it meanwhile (CONFLICT otherwise; see errText).
+    const guard = !isNew && Number.isFinite(mine.original.updatedAt) ? { expectedUpdatedAt: mine.original.updatedAt } : {};
+    const res = await call(MSG.VAULT_SAVE_ITEM, { item: payload, ...guard });
     if (E !== mine) return;
     saved = mergeSaved(res?.item, mine.original ? { ...mine.original, ...r.value } : payload);
   } catch (err) {
@@ -592,28 +608,23 @@ async function save(e) {
   let unlinkError = null;
   if (unlink.length) {
     const out = await unlinkMarked(saved, unlink);
+    if (E !== mine) return;
     saved = out.item;
     unlinkError = out.error;
   }
   // After the "saved" toast, so it is not covered by it.
   const reportUnlink = () => { if (unlinkError) toastError(t('紐付けを外せませんでした'), errText(unlinkError)); };
-  let failed = [];
-  if (queued) {
-    const progress = (done, total) => {
-      if (E === mine) setFootNote(t('editor.storing', { done, total }, 'ファイルを保存中 {done}/{total} · 終わるまで閉じないでください'), 'run');
-    };
-    progress(0, queued);
-    try {
-      const up = await mine.attach.upload(saved.id, { onProgress: progress });
-      if (up?.item) saved = mergeSaved(up.item, saved);
-      failed = Array.isArray(up?.failed) ? up.failed : [];
-    } catch (err) {
-      failed = [{ name: '', message: errText(err) }];
-    }
+  if (unlinkError?.code === ERR.CONFLICT) {
+    idle();
+    reportUnlink();
+    return;
   }
+  const { item, failed, conflict } = await uploadPendingFiles(mine, saved, queued);
+  if (E !== mine) return;
+  saved = item;
   const added = isNew || !!mine.addedHere;
-  if (E !== mine || !failed.length) {
-    if (E === mine) closeEditor();
+  if (!failed.length) {
+    closeEditor();
     emit('saved', saved, added);
     reportUnlink();
     return;
@@ -625,7 +636,8 @@ async function save(e) {
   idle();
   retitle();
   setFootNote(t('editor.savedButFiles', { n: failed.length }, 'アイテムは保存済み · {n} ファイルを追加できませんでした'), 'err');
-  emit('saved', saved, added, { keepEditor: true });
+  // A conflict already requested the current item. Do not paint our older response over that reload.
+  if (!conflict) emit('saved', saved, added, { keepEditor: true });
   reportUnlink();
   mine.els.save.focus({ preventScroll: true });
 }

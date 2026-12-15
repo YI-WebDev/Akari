@@ -401,6 +401,7 @@ try {
   });
   port.onDisconnect.addListener(() => clearInterval(ping));
 } catch {
+  // without the port the window still works; it just does not refresh by itself
 }
 
 async function start() {
@@ -408,6 +409,7 @@ async function start() {
   try {
     settings = await send(MSG.SETTINGS_GET);
   } catch {
+    // without settings the window uses the browser language and default theme
   }
   useLanguage(settings?.language || 'auto', document.documentElement);
   if (settings) globalThis.__akariTheme?.apply(settings.theme);
