@@ -10,7 +10,7 @@
 | D-FMT-1 | CRLF のファイルが 2 つ残っている（`format.mjs` の例外） | `background/passkey-service.js`, `content/webauthn-page.js` | 全行の差分になるため機能の変更と分ける | LF に変える単独のコミット（`.git-blame-ignore-revs` に載せる） | 低 |
 | D-CI-1 | GitHub Actions を commit SHA ではなくメジャー版（`@v4`）で参照 | `.github/workflows/ci.yml`（両リポジトリ） | GitHub 自身の actions に限っている。SHA 固定には更新の仕組み（Dependabot 等）も要る | SHA に固定し、更新を自動化する | 中 |
 | D-ESLINT-1 | `tests/ui/mock-chrome.js` だけ `no-var` を外している | テスト用の UI モック | 差し込み先のページに合わせた classic script | 実際の変更が必要になったときに書き直す | 低 |
-| D-TYPE-1 | UI 層に checkJs のエラーが 141 件（22 ファイル） | `popup/`, `passkey/`, `content/autofill.js` | DOM の型（`HTMLElement` の絞り込み）が主 | ファイルごとに 0 にする。基準値は増やせない（`quality/typecheck-baseline.json`） | 中 |
+| D-TYPE-1 | UI 層に checkJs のエラーが 136 件（20 ファイル） | `popup/`, `passkey/`, `content/autofill.js` | DOM の型（`HTMLElement` の絞り込み）が主 | ファイルごとに 0 にする。基準値は増やせない（`quality/typecheck-baseline.json`） | 中 |
 | D-METRIC-1 | 複雑度 15 超の関数が 69、入れ子 4 超が 16、80 行超が 8 | 本番コード全体（最大は `content/autofill.js`） | 既存のコード。振る舞いを変えずに分けるにはテストが要る | 変更のついでに分け、基準値を下げる（悪化は CI が落とす） | 中 |
 | D-COV-1 | E2E のカバレッジを測っていない。単体テストは全体の 49.6%（popup 1.8%、content 18.5%、passkey・offscreen 0%） | UI 層 | UI 層は E2E（84 件）で確かめているが、数値が無い | E2E で V8 カバレッジを集め、単体と合算する | 中 |
 | D-HIST-1 | 過去のコミットに、構造上は有効な（実在しない）暗号化なし OpenSSH 秘密鍵がテストのモックとして残っている | git 履歴（2c83862 より前の `tests/ui/mock-chrome.js`） | 2c83862 で置き換えた。どこの認証にも使われていないと考えられる（未確認）。履歴の書き換えは承認事項 | 所有者が判断する（履歴を書き換えるか、無害として記録を閉じるか） | 中 |

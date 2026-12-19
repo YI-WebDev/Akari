@@ -28,7 +28,7 @@ import {
 } from './controllers/view.js';
 import { closeMenus, openMenu, menuKeys } from './controllers/menus.js';
 import { renderPickMode, setPicking, pick, pickAll, deletePicked, resetPickAnchor } from './controllers/picking.js';
-import { activeTab, isWebTab, siteQueryOf, fetchAutofill, refreshAutofill, doAutofill } from './controllers/autofill.js';
+import { activeTab, isWebTab, siteQueryOf, refreshAutofill, doAutofill } from './controllers/autofill.js';
 import { onKey } from './controllers/keyboard.js';
 import { SESSION_KEY } from '../shared/storage-keys.js';
 
@@ -77,18 +77,12 @@ const withTimeout = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(r,
 
 async function loadAll({ onDecrypted } = {}) {
   const token = S.epoch;
-  let rendered = false;
   setAutofill(null);
   setSiteQuery('');
   const tab = activeTab();
   const site = tab.then((tb) => { if (S.epoch === token) setSiteQuery(siteQueryOf(tb)); });
-  const af = fetchAutofill(tab).then((res) => {
-    if (S.epoch !== token) return;
-    setAutofill(res);
-    if (rendered && res && S.phase === 'main') renderList();
-  });
+  const af = refreshAutofill(tab, { initial: true });
   const [count] = await Promise.all([loadData(onDecrypted), withTimeout(af, AUTOFILL_WAIT_MS), site]);
-  rendered = true;
   return count;
 }
 
@@ -250,6 +244,7 @@ function onTrashed(ids, { title = null, trash = null } = {}) {
   const idx = vis.findIndex((i) => ids.includes(i.id));
   removeItems(ids);
   if (trash) setTrash(trash);
+  refreshAutofill();
   const rest = visibleItems();
   setSel(rest[Math.min(Math.max(idx, 0), rest.length - 1)]?.id || S.items[0]?.id || null);
   renderList();
@@ -318,6 +313,26 @@ function revealItem(item) {
   renderFilters();
 }
 
+async function reloadData(current = () => true) {
+  const token = liveToken();
+  try {
+    const data = await call(MSG.VAULT_GET_ALL);
+    if (!live(token) || !current()) return;
+    applyData(data);
+    if (S.af?.state === 'idle') setAutofill(null);
+    saveUi();
+    renderVaultLabel();
+    renderList({ animate: true });
+    renderDetail({ animate: true });
+    refreshTrash();
+    refreshBackup();
+    refreshAutofill();
+    emit('reloaded');
+  } catch (e) {
+    if (live(token) && current()) toastError(t('保管庫を読み込めませんでした'), errText(e));
+  }
+}
+
 function wire() {
   $('menuBtn').addEventListener('click', () => openMenu('main'));
   $('vaultBtn').addEventListener('click', () => openMenu('vault'));
@@ -334,11 +349,13 @@ function wire() {
     $('menuBtn').focus({ preventScroll: true });
     openSettings();
   });
-  $('openHealth').addEventListener('click', () => {
-    closeMenus();
-    $('menuBtn').focus({ preventScroll: true });
-    openHealth();
-  });
+  for (const id of ['openHealth', 'openDashboard']) {
+    $(id).addEventListener('click', () => {
+      closeMenus();
+      $('menuBtn').focus({ preventScroll: true });
+      openHealth({ dashboard: id === 'openDashboard' });
+    });
+  }
   $('openTrash').addEventListener('click', () => {
     closeMenus();
     $('menuBtn').focus({ preventScroll: true });
@@ -403,16 +420,17 @@ function wire() {
   on('openImport', () => { closeMenus(); openSettings({ page: 'import' }); });
   on('listChanged', () => { if (S.phase === 'main') refreshList(); });
   on('healthAct', (id, kind) => {
-    const item = itemById(id);
-    if (S.phase !== 'main' || !item) return;
     const go = () => {
+      const item = itemById(id);
+      if (S.phase !== 'main' || !item) return;
+      setPicking(false);
       setSel(id);
       revealItem(item);
       renderList();
       renderDetail({ animate: true });
       setTimeout(() => scrollToRow(id), 0);
       if (kind === 'edit') openEditor({ id });
-      else if (kind === 'fix') openGenerator({ target: id });
+      else if (kind === 'fix' && !item.pendingPassword?.password) openGenerator({ target: id });
       else $('list').focus({ preventScroll: true });
     };
     if (editorOpen()) requestClose(go);
@@ -446,23 +464,7 @@ function wire() {
   on('trashed', onTrashed);
   on('restored', onRestored);
   on('editorClosed', () => { if (S.phase === 'main') renderDetail({ animate: true }); });
-  on('reload', async () => {
-    const token = liveToken();
-    try {
-      const data = await call(MSG.VAULT_GET_ALL);
-      if (!live(token)) return;
-      applyData(data);
-      saveUi();
-      renderVaultLabel();
-      renderList({ animate: true });
-      renderDetail({ animate: true });
-      refreshTrash();
-      refreshBackup();
-      emit('reloaded');
-    } catch (e) {
-      if (live(token)) toastError(t('保管庫を読み込めませんでした'), errText(e));
-    }
-  });
+  on('reload', reloadData);
   on('vaultsChanged', () => {
     if (S.vault !== 'all' && !S.vaults.some((v) => v.id === S.vault)) setVaultFilter('all');
     saveUi();
@@ -478,7 +480,7 @@ function wire() {
   initDetail();
   initGenerator();
   initSettings();
-  initHealth();
+  initHealth({ backup: () => openSettings({ page: 'export' }), reload: reloadData });
   initTrash();
   initBackup({ open: () => { closeMenus(); openSettings({ page: 'export' }); } });
   initGate({ load: loadAll, enter: () => enterMain({ animate: true }) });

@@ -1,4 +1,5 @@
 import { MSG } from '../../shared/messages.js';
+import { hasStoredTotp } from '../../lib/health.js';
 import {
   typeOf, typeLabel, fieldLabel, optionLabel, hasTemplate, isSecretKind, cardBrand, maskTail, extraKind,
 } from '../../shared/item-types.js';
@@ -9,7 +10,7 @@ import {
 } from '../state.js';
 import { h, clear, icon, copyGlyph, brLines } from './dom.js';
 import {
-  vaultColor, relTime, formatDate, safeHttpUrl, hueOf, formatIsoDate, daysUntil, digitsOnly, groupDigits,
+  vaultColor, relTime, formatDate, safeHttpUrl, hueOf, formatIsoDate, daysUntil, EXPIRY_WARNING_DAYS, digitsOnly, groupDigits,
 } from './format.js';
 import { scramble, cancelScramble, rise, wait, DIGITS } from './fx.js';
 import { totpView } from './totp-view.js';
@@ -40,7 +41,6 @@ export function stopDetail() {
 const MAX_MASK_LENGTH = 16;
 const FIXED_MULTILINE_MASK = '•'.repeat(MAX_MASK_LENGTH);
 const COPIED_FEEDBACK_MS = 1500;
-const EXPIRY_WARNING_DAYS = 60;
 
 const masked = (pw) => '•'.repeat(Math.min(pw.length, MAX_MASK_LENGTH));
 
@@ -104,7 +104,7 @@ function head(it) {
   const meta = [
     h('span', { class: 'd-vault', vars: { '--vc': vaultColor(v?.hue ?? 30) } }, `[${v?.name || '—'}]`),
     h('span', { class: 'd-type' }, typeLabel(it.type)),
-    login && it.totp?.secret ? badge('2FA', t('認証コード（2FA）あり')) : null,
+    login && hasStoredTotp(it) ? badge('2FA', t('認証コード（2FA）あり')) : null,
     login && it.passkeys?.length ? badge(t('パスキー {n}', { n: it.passkeys.length }), t('このサイトのパスキー')) : null,
   ];
   return h('div', { class: 'd-head', dataset: { f: '' } },

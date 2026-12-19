@@ -173,12 +173,14 @@ export function parseMonthInput(s) {
   return `${y}-${pad2(mo)}`;
 }
 
+export const EXPIRY_WARNING_DAYS = 60;
+
 export function daysUntil(value, now = Date.now()) {
   const v = String(value || '');
   let m;
   let end;
-  if ((m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v))) end = new Date(+m[1], +m[2] - 1, +m[3]);
-  else if ((m = /^(\d{4})-(\d{2})$/.exec(v))) end = new Date(+m[1], +m[2], 0);
+  if ((m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v)) && parseDateInput(v)) end = new Date(+m[1], +m[2] - 1, +m[3]);
+  else if ((m = /^(\d{4})-(\d{2})$/.exec(v)) && parseMonthInput(v)) end = new Date(+m[1], +m[2], 0);
   else return null;
   return Math.round((end.getTime() - startOfDay(now)) / DAY_MS);
 }

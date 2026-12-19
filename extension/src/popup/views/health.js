@@ -1,8 +1,9 @@
 import { t } from '../../shared/i18n.js';
-import { ISSUES, ACTION_ISSUES, passwordAgeDays, passwordSetAt } from '../../lib/health.js';
-import { S, emit, healthCounts, issuesOf, reuseOf, inVault, vaultById, strengthOf } from '../state.js';
+import { ISSUES, ACTION_ISSUES, isPasswordLogin, passwordAgeDays, passwordSetAt } from '../../lib/health.js';
+import { S, emit, on, healthCounts, issuesOf, reuseOf, inVault, vaultById, strengthOf } from '../state.js';
 import { h, clear, icon, syncInert, keepFocus, isComposing } from './dom.js';
 import { tileEl } from './list.js';
+import { priorityLogins, renderDashboard, renderExpiries } from './dashboard.js';
 
 const $ = (id) => document.getElementById(id);
 const TABS = ['action', ...ISSUES];
@@ -20,10 +21,14 @@ let tab = 'action';
 let sel = null;
 let rows = [];
 let restoreFocus = null;
+let screen = 'classic';
+let returnTo = '';
+let openBackup;
+let revision = 0;
 
 export const isHealthOpen = () => $('healthSheet').classList.contains('open');
 
-const logins = () => S.items.filter((it) => inVault(it) && it.type === 'login' && it.password);
+const logins = () => S.items.filter((it) => inVault(it) && isPasswordLogin(it));
 
 function inTab(it, k) {
   const list = issuesOf(it);
@@ -31,6 +36,7 @@ function inTab(it, k) {
 }
 
 function rowsOf(k) {
+  if (screen === 'drill' && k === 'action') return priorityLogins(logins());
   const list = logins().filter((it) => inTab(it, k));
   const title = (a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'ja');
   const age = (a, b) => (passwordSetAt(a) ?? Infinity) - (passwordSetAt(b) ?? Infinity);
@@ -56,7 +62,8 @@ function rowsOf(k) {
 }
 
 function samePassword(it) {
-  return S.items.filter((x) => x.id !== it.id && x.type === 'login' && x.password && x.password === it.password);
+  return S.items.filter((x) => x.id !== it.id && isPasswordLogin(x) && x.password === it.password
+    && (screen === 'classic' || inVault(x)));
 }
 
 function line(k, it) {
@@ -145,20 +152,52 @@ function renderPane() {
     const same = samePassword(it);
     const shown = same.slice(0, 5).map((x) => x.title || t('(無題)'));
     if (same.length > shown.length) shown.push(t('health.more', { n: same.length - shown.length }, 'ほか {n} 件'));
-    P.append(h('p', { class: 'hs-same' }, h('span', { class: 'hs-same-k' }, t('health.same', null, '同じパスワード')), shown.join(t('、'))));
+    if (shown.length) P.append(h('p', { class: 'hs-same' }, h('span', { class: 'hs-same-k' }, t('health.same', null, '同じパスワード')), shown.join(t('、'))));
   }
-  P.append(h('div', { class: 'hs-acts' },
-    h('button', { class: 'btn-mini', type: 'button', onclick: () => act('show', it.id) }, t('health.show', null, '詳細を開く')),
+  P.append(actions(it, list, action));
+}
+
+function actions(it, list, action) {
+  const pending = !!it.pendingPassword?.password;
+  return h('div', { class: 'hs-acts' },
+    h('button', { class: pending ? 'btn-mini primary' : 'btn-mini', type: 'button', onclick: () => act('show', it.id) },
+      pending ? t('dash.pending', null, '保留中の変更を確認') : t('health.show', null, '詳細を開く')),
     list.includes('no2fa')
       ? h('button', { class: 'btn-mini add-2fa', type: 'button', onclick: () => act('edit', it.id) }, icon('pencil', 11), t('health.add2fa', null, '2FA を追加'))
       : null,
-    action ? h('button', { class: 'btn-fix', type: 'button', onclick: () => act('fix', it.id) }, t('health.fix', null, '強化する'), icon('arrowRight', 11, 2.6)) : null));
+    action && !pending ? h('button', { class: 'btn-fix', type: 'button', onclick: () => act('fix', it.id) }, t('health.fix', null, '強化する'), icon('arrowRight', 11, 2.6)) : null);
+}
+
+// A read requested by one view must not overwrite a later edit or a new visit.
+function invalidateRefresh() {
+  revision++;
+  $('hsRefresh').removeAttribute('aria-busy');
 }
 
 function render() {
-  const c = healthCounts();
+  invalidateRefresh();
   const v = vaultById(S.vault);
-  $('hsSub').textContent = t('保管庫: {name}', { name: S.vault === 'all' || !v ? t('すべて') : v.name }) + ' · ' + t('health.logins', { n: c.logins }, 'ログイン {n} 件');
+  const dashboard = $('hsDashboard');
+  const overview = screen === 'overview';
+  const expiry = screen === 'expiry';
+  const c = expiry ? null : healthCounts();
+  const scope = t('保管庫: {name}', { name: S.vault === 'all' || !v ? t('すべて') : v.name });
+  $('hsSub').textContent = c ? scope + ' · ' + t('health.logins', { n: c.logins }, 'ログイン {n} 件') : scope;
+  $('hsBack').hidden = screen === 'classic' || overview;
+  $('hsRefresh').hidden = !overview;
+  $('hsTabs').hidden = $('hsBody').hidden = overview || expiry;
+  dashboard.hidden = !(overview || expiry);
+  clear(dashboard);
+  if (overview || expiry) {
+    clearResults();
+    $('hsTitle').textContent = overview ? t('セキュリティダッシュボード') : t('dash.due', null, '期限切れ・期限間近');
+    const items = S.items.filter(inVault);
+    if (expiry) renderExpiries(dashboard, items, (id) => act('show', id));
+    else renderDashboard(dashboard, items, c, { visit, backup: startBackup, issueLabel });
+    dashboard.scrollTop = 0;
+    return;
+  }
+  $('hsTitle').textContent = t('パスワード診断');
   rows = rowsOf(tab);
   if (!rows.some((x) => x.id === sel)) sel = rows[0]?.id ?? null;
   renderTabs(c);
@@ -166,19 +205,55 @@ function render() {
   renderPane();
 }
 
-function setTab(k, { focusTab = false } = {}) {
+function clearResults() {
+  rows = [];
+  for (const id of ['hsTabs', 'hsList', 'hsPane']) clear($(id));
+  $('hsList').removeAttribute('aria-activedescendant');
+  $('hsList').removeAttribute('aria-labelledby');
+}
+
+function startBackup() {
+  closeHealth();
+  openBackup();
+}
+
+function visit(source, issue, id = null) {
+  returnTo = source;
+  screen = issue === 'expiry' ? 'expiry' : 'drill';
+  if (screen === 'drill') tab = issue;
+  sel = id;
+  render();
+  if (screen === 'expiry') {
+    $('hsDashboard').querySelector('button')?.focus({ preventScroll: true });
+  } else {
+    $('hsList').focus({ preventScroll: true });
+    $('hsPane').scrollTop = 0;
+    $('hsList').scrollTop = 0;
+    if (sel) $('hs-row-' + sel)?.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function backToDashboard() {
+  screen = 'overview';
+  render();
+  const source = $(returnTo);
+  (source && !source.matches(':disabled') ? source : $('hsTitle')).focus({ preventScroll: true });
+}
+
+function setTab(k) {
   if (!TABS.includes(k)) return;
   tab = k;
   sel = null;
   render();
   $('hsList').scrollTop = 0;
-  if (focusTab) $('hs-tab-' + k).focus({ preventScroll: true });
+  $('hsPane').scrollTop = 0;
+  $('hs-tab-' + k).focus({ preventScroll: true });
 }
 
 function select(id, { focusList = false } = {}) {
   if (!id) return;
   sel = id;
-  for (const r of $('hsList').querySelectorAll('.hs-row')) r.setAttribute('aria-selected', String(r.dataset.id === id));
+  for (const r of $('hsList').querySelectorAll('.hs-row')) r.setAttribute('aria-selected', String(r.getAttribute('data-id') === id));
   $('hsList').setAttribute('aria-activedescendant', 'hs-row-' + id);
   $('hs-row-' + id)?.scrollIntoView({ block: 'nearest' });
   renderPane();
@@ -190,6 +265,11 @@ function act(kind, id) {
   emit('healthAct', id, kind);
 }
 
+export function escapeHealth() {
+  if (screen === 'drill' || screen === 'expiry') backToDashboard();
+  else closeHealth();
+}
+
 function onKeys(e) {
   if (isComposing(e)) return;
   if (e.target.closest('#hsTabs')) {
@@ -197,7 +277,7 @@ function onKeys(e) {
     const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: TABS.length - 1 }[e.key];
     if (to === undefined) return;
     e.preventDefault();
-    setTab(TABS[(to + TABS.length) % TABS.length], { focusTab: true });
+    setTab(TABS[(to + TABS.length) % TABS.length]);
     return;
   }
   if (e.target !== $('hsList') || !rows.length) return;
@@ -208,12 +288,14 @@ function onKeys(e) {
     select(rows[Math.max(0, Math.min(rows.length - 1, to))].id);
   } else if (e.key === 'Enter' && sel) {
     e.preventDefault();
-    act('show', sel);
+    e.stopPropagation();
+    if (!e.repeat) act('show', sel);
   }
 }
 
-export function openHealth() {
+export function openHealth({ dashboard = false } = {}) {
   restoreFocus = keepFocus();
+  screen = dashboard ? 'overview' : 'classic';
   render();
   const sheet = $('healthSheet');
   $('scrim').classList.add('on');
@@ -221,23 +303,62 @@ export function openHealth() {
   sheet.setAttribute('aria-hidden', 'false');
   $('hsList').scrollTop = 0;
   syncInert();
-  setTimeout(() => $('hsList').focus({ preventScroll: true }), 60);
+  (dashboard ? $('sdReview') || $('hsTitle') : $('hsList')).focus({ preventScroll: true });
 }
 
 export function closeHealth({ restore = true } = {}) {
   const sheet = $('healthSheet');
   if (!sheet.classList.contains('open')) return;
+  invalidateRefresh();
   sheet.classList.remove('open');
   sheet.setAttribute('aria-hidden', 'true');
   if (!$('genSheet').classList.contains('open') && !$('setSheet').classList.contains('open')) $('scrim').classList.remove('on');
-  rows = [];
-  for (const id of ['hsTabs', 'hsList', 'hsPane']) clear($(id));
+  clearResults();
+  clear($('hsDashboard'));
+  $('hsSub').textContent = '';
+  returnTo = '';
+  if (S.phase !== 'main') { sel = null; tab = 'action'; }
   syncInert();
   if (restore) restoreFocus?.();
   restoreFocus = null;
 }
 
-export function initHealth() {
+function dataChanged() {
+  if (!isHealthOpen() || S.phase !== 'main') return;
+  // Replacing an item can also change the active vault in the same event.
+  // Block pending reads now and render once the filter has settled.
+  invalidateRefresh();
+  const change = revision;
+  queueMicrotask(() => {
+    if (change === revision) redraw();
+  });
+}
+
+function redraw() {
+  const prev = document.activeElement;
+  render();
+  if (prev && !prev.isConnected) {
+    const next = $(prev.id);
+    (next && !next.matches(':disabled') ? next : $('hsTitle')).focus({ preventScroll: true });
+  }
+}
+
+export function initHealth({ backup, reload }) {
+  openBackup = backup;
+  const refresh = $('hsRefresh');
+  refresh.append(icon('regen', 14));
+  refresh.addEventListener('click', async () => {
+    if (refresh.hasAttribute('aria-busy')) return;
+    const request = revision;
+    refresh.setAttribute('aria-busy', 'true');
+    try {
+      await reload(() => request === revision);
+    } finally {
+      if (request === revision) refresh.removeAttribute('aria-busy');
+    }
+  });
+  $('hsBack').addEventListener('click', backToDashboard);
   $('healthSheet').querySelector('[data-close]').addEventListener('click', () => closeHealth());
   $('healthSheet').addEventListener('keydown', onKeys);
+  for (const event of ['reloaded', 'itemReplaced', 'trashed', 'restored']) on(event, dataChanged);
 }
