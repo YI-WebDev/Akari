@@ -1185,5 +1185,8 @@ svg { display: block; }
     animation-duration: .01ms !important; animation-iteration-count: 1 !important;
     transition-duration: .05s !important; transition-delay: 0s !important;
   }
+  /* Focus moves here as soon as the menu or report opens. Even a short
+     transition on inherited visibility can leave the target hidden. */
+  #mainMenu, #mainMenu *, #healthSheet, #healthSheet * { transition-property: none; }
   .app .spinner { animation-duration: 1.2s !important; animation-iteration-count: infinite !important; }
 }

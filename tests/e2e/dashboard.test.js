@@ -113,6 +113,30 @@ test('English, light theme, matched chart scales and no horizontal or vertical c
   assert.equal(await page.getAttribute('#hsBack', 'aria-label'), 'Back to dashboard');
 });
 
+test('reduced motion preserves focus when opening or revisiting the dashboard and diagnostics', async (t) => {
+  const { page } = await popup(t);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.click('#menuBtn');
+  await page.waitForSelector('#openHealth:focus');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#sdReview:focus');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#hsList:focus');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#list:focus');
+  await overview(page);
+  await page.waitForSelector('#sdReview:focus');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#menuBtn:focus');
+  await page.click('#menuBtn');
+  await page.waitForSelector('#openHealth:focus');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#hsList:focus');
+  assert.equal(await page.evaluate(() => window.copyAttempts), 0);
+});
+
 test('keyboard-only navigation keeps focus and a saved change updates all affected checks', async (t) => {
   const { page } = await popup(t);
   await page.click('#menuBtn');
