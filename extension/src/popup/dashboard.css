@@ -1,7 +1,7 @@
 .health { container: health / size; }
 .health .sheet-title { flex: none; }
 /* Controls must accept keyboard focus on the first frame of the sheet. */
-.health .icon-btn, .health .btn-mini { transition-property: background-color, color, border-color; }
+.health .btn-mini { transition-property: background-color, color, border-color; }
 .hs-back { display: inline-flex; align-items: center; gap: 4px; padding-left: 6px; transition-property: border-color, color; }
 .hs-back svg { color: var(--accent-strong); }
 .hs-list:has(.hs-empty) { grid-column: 1 / -1; display: grid; place-items: center; }

@@ -137,6 +137,29 @@ test('reduced motion preserves focus when opening or revisiting the dashboard an
   assert.equal(await page.evaluate(() => window.copyAttempts), 0);
 });
 
+test('the menu can receive focus on the first frame of the unlocked popup', async (t) => {
+  const { page } = await popup(t, { items: [sample[0]] });
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      if (document.getElementById('app')?.dataset.phase !== 'main') return;
+      observer.disconnect();
+      document.getElementById('menuBtn').focus();
+      window.firstFocus = document.activeElement.id;
+    });
+    observer.observe(document, { subtree: true, attributes: true, attributeFilter: ['data-phase'] });
+  });
+  for (const reducedMotion of ['no-preference', 'reduce']) {
+    await page.emulateMedia({ reducedMotion });
+    await page.reload();
+    await page.waitForSelector('#app[data-phase="main"]');
+    assert.equal(await page.evaluate(() => window.firstFocus), 'menuBtn', reducedMotion);
+    assert.equal(await page.locator('#list .row[aria-selected="true"]').count(), 1);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#openDashboard:focus');
+    assert.equal(await page.evaluate(() => window.copyAttempts), 0);
+  }
+});
+
 test('keyboard-only navigation keeps focus and a saved change updates all affected checks', async (t) => {
   const { page } = await popup(t);
   await page.click('#menuBtn');
