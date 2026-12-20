@@ -566,7 +566,7 @@ svg { display: block; }
   transition: opacity .18s, transform .25s var(--spring-soft), visibility 0s .25s;
 }
 .menu.open { opacity: 1; transform: none; pointer-events: auto; visibility: visible; transition: opacity .18s, transform .25s var(--spring-soft), visibility 0s; }
-.menu-main { left: 10px; width: 280px; transform-origin: top left; }
+.menu-main { left: 10px; min-width: 280px; width: max-content; transform-origin: top left; }
 .menu-vault { left: 50px; width: 250px; transform-origin: top left; }
 .menu-types { padding: 8px 8px 6px; max-height: 420px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgb(var(--ink-rgb) / .16) transparent; }
 .menu-type { left: 8px; right: 8px; transform-origin: top left; }

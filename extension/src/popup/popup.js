@@ -349,13 +349,11 @@ function wire() {
     $('menuBtn').focus({ preventScroll: true });
     openSettings();
   });
-  for (const id of ['openHealth', 'openDashboard']) {
-    $(id).addEventListener('click', () => {
-      closeMenus();
-      $('menuBtn').focus({ preventScroll: true });
-      openHealth({ dashboard: id === 'openDashboard' });
-    });
-  }
+  $('openDashboard').addEventListener('click', () => {
+    closeMenus();
+    $('menuBtn').focus({ preventScroll: true });
+    openHealth();
+  });
   $('openTrash').addEventListener('click', () => {
     closeMenus();
     $('menuBtn').focus({ preventScroll: true });

@@ -21,7 +21,7 @@ let tab = 'action';
 let sel = null;
 let rows = [];
 let restoreFocus = null;
-let screen = 'classic';
+let screen = 'overview';
 let returnTo = null;
 let openBackup;
 let revision = 0;
@@ -32,20 +32,14 @@ export const isHealthOpen = () => $('healthSheet').classList.contains('open');
 
 const logins = () => S.items.filter((it) => inVault(it) && isPasswordLogin(it));
 
-function inTab(it, k) {
-  const list = issuesOf(it);
-  return k === 'action' ? list.some(isAction) : list.includes(k);
-}
-
 function rowsOf(k) {
-  if (screen === 'drill' && k === 'action') return priorityLogins(logins());
-  const list = logins().filter((it) => inTab(it, k));
+  if (k === 'action') return priorityLogins(logins());
+  const list = logins().filter((it) => issuesOf(it).includes(k));
   const title = (a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'ja');
   const age = (a, b) => (passwordSetAt(a) ?? Infinity) - (passwordSetAt(b) ?? Infinity);
   switch (k) {
     case 'weak': return list.sort((a, b) => strengthOf(a.password).bits - strengthOf(b.password).bits || title(a, b));
     case 'old': return list.sort((a, b) => age(a, b) || title(a, b));
-    case 'no2fa': return list.sort(title);
     case 'reused': {
       list.sort(title);
       const size = new Map();
@@ -56,16 +50,12 @@ function rowsOf(k) {
       }
       return list.sort((a, b) => size.get(b.password) - size.get(a.password) || order.get(a.password) - order.get(b.password) || title(a, b));
     }
-    default: {
-      const rank = (it) => ACTION_ISSUES.findIndex((x) => issuesOf(it).includes(x));
-      return list.sort((a, b) => rank(a) - rank(b) || age(a, b) || title(a, b));
-    }
+    default: return list.sort(title);
   }
 }
 
 function samePassword(it) {
-  return S.items.filter((x) => x.id !== it.id && isPasswordLogin(x) && x.password === it.password
-    && (screen === 'classic' || inVault(x)));
+  return S.items.filter((x) => x.id !== it.id && isPasswordLogin(x) && x.password === it.password && inVault(x));
 }
 
 function line(k, it) {
@@ -185,11 +175,8 @@ function renderHeader(c) {
   const v = vaultById(S.vault);
   const scope = t('保管庫: {name}', { name: S.vault === 'all' || !v ? t('すべて') : v.name });
   $('hsSub').textContent = c ? scope + ' · ' + t('health.logins', { n: c.logins }, 'ログイン {n} 件') : scope;
-  const back = $('hsBack');
-  back.hidden = screen === 'overview';
-  back.title = screen === 'classic' ? t('ダッシュボードを開く') : t('ダッシュボードに戻る');
-  back.setAttribute('aria-label', back.title);
-  const closeTitle = screen === 'drill' || screen === 'expiry' ? t('閉じる') : t('閉じる (esc)');
+  $('hsBack').hidden = screen === 'overview';
+  const closeTitle = screen === 'overview' ? t('閉じる (esc)') : t('閉じる');
   $('healthSheet').querySelector('[data-close]').setAttribute('title', closeTitle);
 }
 
@@ -306,14 +293,14 @@ export function healthReturnButton(origin) {
   const expiry = origin.screen === 'expiry';
   return h('button', {
     type: 'button', id: 'hsReturn', class: 'btn-mini hs-back', 'aria-haspopup': 'dialog', 'aria-controls': 'healthSheet',
-    onclick: () => openHealth({ origin }),
+    onclick: () => openHealth(origin),
   }, icon('chevLeft', 13), expiry ? t('有効期限の一覧に戻る') : t('パスワード診断に戻る'),
   expiry ? null : h('span', {}, issueLabel(origin.tab)));
 }
 
 export function escapeHealth() {
-  if (screen === 'drill' || screen === 'expiry') backToDashboard();
-  else closeHealth();
+  if (screen === 'overview') closeHealth();
+  else backToDashboard();
 }
 
 function wrapTab(e) {
@@ -350,12 +337,12 @@ function onKeys(e) {
   }
 }
 
-/** @param {{dashboard?: boolean, origin?: HealthOrigin | null}} [options] */
-export function openHealth({ dashboard = false, origin = null } = {}) {
+/** @param {HealthOrigin | null} [origin] */
+export function openHealth(origin = null) {
   invalidateRefresh();
   // A refresh can replace the original detail button or remove its item.
   restoreFocus = origin ? () => ($('hsReturn') || $('list')).focus({ preventScroll: true }) : keepFocus();
-  screen = origin?.screen ?? (dashboard ? 'overview' : 'classic');
+  screen = origin?.screen ?? 'overview';
   returnTo = origin?.returnTo ?? null;
   if (origin) {
     tab = origin.tab;
@@ -367,8 +354,8 @@ export function openHealth({ dashboard = false, origin = null } = {}) {
   sheet.classList.add('open');
   sheet.setAttribute('aria-hidden', 'false');
   syncInert();
-  if (dashboard) ($('sdReview') || $('hsTitle')).focus({ preventScroll: true });
-  else focusResults(origin?.scrollTop, origin?.index);
+  if (origin) focusResults(origin.scrollTop, origin.index);
+  else ($('sdReview') || $('hsTitle')).focus({ preventScroll: true });
 }
 
 export function closeHealth({ restore = true } = {}) {

@@ -159,7 +159,7 @@ export default {
   'ユーザー名とパスワードを入力': 'Username and password filled in',
   '自動入力できませんでした': 'Could not autofill',
   'すべての保管庫': 'All vaults',
-  'menu.health': 'Password health ({count} need action)',
+  'menu.dashboard': 'Security dashboard (Password health: {count} need action)',
   '削除できませんでした': 'Could not delete',
   '並び替え: {sort}（クリックで切り替え）': 'Sort: {sort} (click to switch)',
 

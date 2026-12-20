@@ -131,7 +131,11 @@ test('reduced motion preserves focus when opening or revisiting the dashboard an
   await page.click('#menuBtn');
   await page.waitForSelector('#openDashboard:focus');
   await page.keyboard.press('ArrowDown');
-  await page.waitForSelector('#openHealth:focus');
+  await page.waitForSelector('#openTrash:focus');
+  await page.keyboard.press('ArrowUp');
+  await page.waitForSelector('#openDashboard:focus');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#sdReview:focus');
   await page.keyboard.press('Enter');
   await page.waitForSelector('#hsList:focus');
   assert.equal(await page.evaluate(() => window.copyAttempts), 0);
@@ -165,9 +169,9 @@ test('keyboard-only navigation keeps focus and a saved change updates all affect
   await page.click('#menuBtn');
   await page.waitForSelector('#openDashboard:focus');
   await page.keyboard.press('ArrowDown');
-  await page.waitForSelector('#openHealth:focus');
-  await page.keyboard.press('ArrowDown');
   await page.waitForSelector('#openTrash:focus');
+  await page.keyboard.press('End');
+  await page.waitForSelector('#openSettings:focus');
   await page.keyboard.press('Home');
   await page.waitForSelector('#openDashboard:focus');
   await page.keyboard.press('Enter');
@@ -222,12 +226,11 @@ test('an advisory alone does not reduce the score or offer an action list', asyn
   await page.waitForSelector('#menuBtn:focus');
 });
 
-test('Enter on a diagnostic row only opens details, in both dashboard and classic modes', async (t) => {
+test('Enter on a diagnostic row only opens details, from both all findings and a category', async (t) => {
   const { page } = await popup(t);
-  for (const entry of ['#openDashboard', '#openHealth']) {
-    await page.click('#menuBtn');
+  for (const entry of ['#sdReview', '#sd-weak']) {
+    await overview(page);
     await page.click(entry);
-    if (entry === '#openDashboard') await page.click('#sdReview');
     await page.waitForSelector('#hsList:focus');
     const title = await page.textContent('#hsPane .hs-title');
     await page.keyboard.down('Enter');
@@ -345,13 +348,10 @@ async function pendingPopup(t) {
 
 test('a pending change leads to review of the saved proposal, never a second generator', async (t) => {
   const { page, send } = await pendingPopup(t);
-  for (const entry of ['#openDashboard', '#openHealth']) {
-    await page.click('#menuBtn');
+  for (const entry of ['#sdReview', '#sd-priority-0']) {
+    await overview(page);
+    assert.ok(!(await page.textContent('#hsDashboard')).includes(strong));
     await page.click(entry);
-    if (entry === '#openDashboard') {
-      assert.ok(!(await page.textContent('#hsDashboard')).includes(strong));
-      await page.click('#sdReview');
-    }
     await page.waitForSelector('#hsList:focus');
     assert.equal(await page.locator('#hsPane .btn-fix').count(), 0);
     await page.click('#hsPane button:has-text("保留中の変更を確認")');
@@ -528,15 +528,19 @@ test('an in-flight backup read cannot repopulate the dashboard after a lock', as
   assert.equal(await page.locator('#hsList .hs-row').count(), 0);
 });
 
-test('security menu explains both destinations, and the shortcut reaches the dashboard in one step', async (t) => {
+test('the dashboard is the only security menu item and shows the count before opening diagnostics', async (t) => {
   const { page } = await popup(t);
   await page.click('#menuBtn');
   assert.deepEqual(await page.locator('#mainMenu button').evaluateAll((buttons) => buttons.map((b) => b.id)),
-    ['openDashboard', 'openHealth', 'openTrash', 'manageVaults', 'openSettings']);
+    ['openDashboard', 'openTrash', 'manageVaults', 'openSettings']);
+  assert.equal(await page.locator('#mainMenu [role="menuitem"]').count(), 4);
   assert.match(await page.textContent('#openDashboard'), /スコア/);
-  assert.match(await page.textContent('#openHealth'), /要対応\s*2/);
-  await page.click('#openHealth');
+  assert.match(await page.textContent('#openDashboard'), /要対応\s*2/);
+  await page.getByRole('menuitem', { name: /セキュリティダッシュボード.*要対応\s*2/ }).click();
+  await page.waitForSelector('#sdReview:focus');
+  await page.click('#sdReview');
   await page.waitForSelector('#hsList:focus');
+  assert.equal(await page.locator('#hsList .hs-row').count(), 2);
   await page.click('#hsBack');
   await page.waitForSelector('#sdReview:focus');
   assert.match(await page.textContent('#sdReview'), /パスワード診断/);
@@ -589,12 +593,12 @@ test('details return to the same diagnostic tab, login and dashboard trigger wit
   assert.equal(await page.locator('#hsReturn').count(), 0);
 });
 
-test('a direct check returns from the generator and details without adding an extra Escape step', async (t) => {
+test('a category returns from the generator and details via the dashboard in English', async (t) => {
   const { page } = await popup(t, { settings: { language: 'en', theme: 'light' } });
   await page.click('#menuBtn');
-  await page.click('#openHealth');
-  await page.click('#hs-tab-weak');
-  await page.keyboard.press('Tab');
+  await page.getByRole('menuitem', { name: /Security dashboard.*2/i }).click();
+  await page.click('#sd-weak');
+  await page.waitForSelector('#hsList:focus');
   await page.keyboard.press('End');
   await page.click('#hsPane .btn-fix');
   await page.waitForSelector('#genSheet.open');
@@ -605,6 +609,8 @@ test('a direct check returns from the generator and details without adding an ex
   await page.waitForSelector('#hsList:focus');
   assert.equal(await page.getAttribute('#hs-tab-weak', 'aria-selected'), 'true');
   assert.equal(await page.textContent('.hs-title'), 'Zeta');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#sd-weak:focus');
   await page.keyboard.press('Escape');
   await page.waitForSelector('#hsReturn:focus');
   assert.equal(await page.locator('#healthSheet.open').count(), 0);
@@ -654,8 +660,8 @@ test('Tab stays inside the current security view, including when the check is em
 
 test('refresh while back in diagnostics restores focus to the rebuilt detail, or the list if removed', async (t) => {
   const { page, send } = await popup(t);
-  await page.click('#menuBtn');
-  await page.click('#openHealth');
+  await overview(page);
+  await page.click('#sdReview');
   await page.click('#hsPane .hs-acts button:first-child');
   const title = await page.getAttribute('.d-title', 'title');
   const item = (await send('vault/getAll')).data.items.find((it) => it.title === title);
@@ -664,6 +670,8 @@ test('refresh while back in diagnostics restores focus to the rebuilt detail, or
     if (remove) assert.ok((await send('vault/deleteItem', { id: item.id })).ok);
     await page.click('#hsRefresh');
     await page.waitForSelector('#hsRefresh:focus:not([aria-busy])');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#sdReview:focus');
     await page.keyboard.press('Escape');
     await page.waitForSelector(remove ? '#list:focus' : '#hsReturn:focus');
     assert.equal(await page.locator('#hsReturn').count(), remove ? 0 : 1);
@@ -736,7 +744,18 @@ test('five-digit counts keep all diagnostic tab names readable within the popup'
       type: 'login', id: 'dummy-' + i, title: 'Example', password: '1234', createdAt: i ? Date.now() : 1, vault: 'personal',
     })));
   });
-  await overview(page);
+  await page.click('#menuBtn');
+  await page.waitForSelector('#openDashboard:focus');
+  await page.evaluate(() => document.fonts.ready);
+  assert.equal(await page.textContent('#openDashboard #healthCount'), '10001');
+  assert.ok(await page.locator('#openDashboard').evaluate((button) => {
+    const label = button.querySelector('.grow');
+    const hint = button.querySelector('.menu-hint');
+    const count = button.querySelector('.v-count');
+    return button.scrollWidth <= button.clientWidth && label.getBoundingClientRect().right < count.getBoundingClientRect().left
+      && label.clientHeight < 3 * parseFloat(getComputedStyle(label).fontSize) && hint.scrollWidth <= hint.clientWidth;
+  }));
+  await page.click('#openDashboard');
   await page.click('#sd-old');
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await page.textContent('#hs-tab-action .hs-n'), '10001/10001');
