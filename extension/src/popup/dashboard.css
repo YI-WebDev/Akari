@@ -1,6 +1,14 @@
 .health { container: health / size; }
-.health .sheet-title, #hsBack { flex: none; }
-#hsBack, #hsRefresh { width: 26px; height: 26px; }
+.health .sheet-title { flex: none; }
+/* Controls must accept keyboard focus on the first frame of the sheet. */
+.health .icon-btn, .health .btn-mini { transition-property: background-color, color, border-color; }
+.hs-back { display: inline-flex; align-items: center; gap: 4px; padding-left: 6px; transition-property: border-color, color; }
+.hs-back svg { color: var(--accent-strong); }
+.hs-list:has(.hs-empty) { grid-column: 1 / -1; display: grid; place-items: center; }
+.hs-pane:empty { display: none; }
+#hsReturn { align-self: flex-start; }
+#hsReturn span { padding-left: 8px; margin-left: 4px; border-left: 1px solid var(--border-strong); color: var(--text-dim); }
+#hsRefresh { width: 26px; height: 26px; }
 #hsRefresh[aria-busy] { color: var(--accent-ink); cursor: progress; }
 #hsRefresh[aria-busy] svg { animation: akt-spin .8s linear infinite; }
 #hsDashboard {
@@ -48,8 +56,8 @@
 .sd-issue[data-issue="no2fa"]::before { content: ""; position: absolute; top: -3px; inset-inline: 5px; border-top: 1px solid var(--rule); }
 .sd-advice { margin-left: auto; color: var(--text-dim); font-size: 11px; }
 .sd-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 6px 8px; }
-.sd-heading .btn-mini { transition-property: background-color, color, border-color; }
-#hsDashboard #sdReview:focus-visible { outline-offset: 2px; }
+.sd-heading .btn-mini { display: inline-flex; align-items: center; gap: 4px; }
+#hsDashboard .sd-heading .btn-mini:focus-visible { outline-offset: 2px; }
 .sd-login { flex: 1; min-height: 50px; max-height: 76px; }
 .sd-login .tile, .sd-expiry-row .tile { width: 32px; height: 32px; }
 .sd-title { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); font-size: 13px; font-weight: 600; }

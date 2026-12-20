@@ -107,27 +107,32 @@ function priorityName(it, top) {
 
 function recommended(items, counts, visit, issueLabel) {
   const container = h('section', { class: 'sd-priorities' });
-  const head = h('div', { class: 'sd-heading' }, h('h2', {}, t('dash.priorities', null, '優先して確認')));
-  container.append(head);
+  const entry = counts.action ? 'sdReview' : 'sdCheck';
+  const issue = !counts.action && counts.no2fa ? 'no2fa' : 'action';
+  container.append(h('div', { class: 'sd-heading' },
+    h('h2', {}, counts.logins ? t('dash.actionCount', { n: counts.action }, '要対応 {n} 件') : t('dash.results', null, '診断結果')),
+    h('button', {
+      id: entry, class: counts.action ? 'btn-mini primary' : 'btn-mini', type: 'button', onclick: () => visit(entry, issue),
+    }, t('dash.openHealth', null, 'パスワード診断を開く'), icon('arrowRight', 12))));
   if (!counts.action) {
     container.append(h('div', { class: 'sd-clear' + (counts.logins ? ' complete' : '') }, icon(counts.logins ? 'check' : 'key', 22),
       counts.logins ? t('health.emptyAction', null, '対応が必要なパスワードはありません')
         : t('health.emptyNoLogins', null, 'パスワードのあるログインがまだありません')));
     return container;
   }
-  head.append(h('button', { id: 'sdReview', class: 'btn-mini primary', type: 'button', onclick: () => visit('sdReview', 'action') },
-    t('dash.review', { n: counts.action }, '要対応 {n} 件を見る'), icon('arrowRight', 12)));
   const top = priorityLogins(items).slice(0, 3);
   for (const [i, it] of top.entries()) {
     const id = 'sd-priority-' + i;
     const reasons = issuesOf(it).filter((k) => ACTION_ISSUES.includes(k)).map((k) => k === 'reused'
       ? t('dash.shared', { n: reuseOf(it) }, 'ほか {n} 件と使い回し') : issueLabel(k));
-    container.append(h('button', { class: 'sd-login', type: 'button', id, onclick: () => visit(id, 'action', it.id) },
+    container.append(h('button', { class: 'sd-login', type: 'button', id, dataset: { id: it.id }, onclick: () => visit(id, 'action', it.id) },
       tileEl(it), h('span', { class: 'grow' },
         priorityName(it, top),
         h('span', { class: 'sd-reasons' }, reasons.join(t('・')))), icon('chevRight', 14)));
   }
-  container.append(h('p', { class: 'sd-note' }, t('dash.across', null, '使い回しはすべての保管庫で照合します。')));
+  container.append(h('p', { class: 'sd-note' },
+    counts.action > top.length ? t('dash.top', { n: top.length }, '優先度の高い {n} 件を表示。') + ' ' : '',
+    t('dash.across', null, '使い回しはすべての保管庫で照合します。')));
   return container;
 }
 
@@ -156,12 +161,12 @@ export function renderDashboard(host, items, counts, { visit, backup, issueLabel
 
 export function renderExpiries(host, items, show) {
   const byId = new Map(items.map((it) => [it.id, it]));
-  for (const { id, days } of expiryEntries(items)) {
+  for (const [index, { id, days }] of expiryEntries(items).entries()) {
     const it = byId.get(id);
     const date = formatIsoDate(it.fields.expiry, it.type === 'card' ? 'month' : 'date', { fullYear: true });
     const when = days < 0 ? t('detail.expired', null, '期限切れ')
       : days === 0 ? t('dash.today', null, '本日まで') : t('detail.expiresIn', { days }, 'あと {days} 日');
-    host.append(h('button', { class: 'sd-expiry-row', type: 'button', onclick: () => show(id) },
+    host.append(h('button', { class: 'sd-expiry-row', type: 'button', dataset: { id }, onclick: () => show(id, index) },
       tileEl(it), h('span', { class: 'grow sd-title' }, it.title || t('(無題)')), typeLabel(it.type),
       h('span', { class: 'sd-date' }, date), h('strong', { class: days < 0 ? 'sd-warn' : '' }, when), icon('chevRight', 14)));
   }

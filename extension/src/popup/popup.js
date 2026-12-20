@@ -419,7 +419,7 @@ function wire() {
   on('openGen', (opts) => openGenerator(opts || {}));
   on('openImport', () => { closeMenus(); openSettings({ page: 'import' }); });
   on('listChanged', () => { if (S.phase === 'main') refreshList(); });
-  on('healthAct', (id, kind) => {
+  on('healthAct', (id, kind, origin) => {
     const go = () => {
       const item = itemById(id);
       if (S.phase !== 'main' || !item) return;
@@ -427,11 +427,13 @@ function wire() {
       setSel(id);
       revealItem(item);
       renderList();
-      renderDetail({ animate: true });
+      renderDetail({ animate: true, origin });
       setTimeout(() => scrollToRow(id), 0);
       if (kind === 'edit') openEditor({ id });
-      else if (kind === 'fix' && !item.pendingPassword?.password) openGenerator({ target: id });
-      else $('list').focus({ preventScroll: true });
+      else if (kind === 'fix' && !item.pendingPassword?.password) {
+        $('hsReturn')?.focus({ preventScroll: true });
+        openGenerator({ target: id });
+      } else $('list').focus({ preventScroll: true });
     };
     if (editorOpen()) requestClose(go);
     else go();

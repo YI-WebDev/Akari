@@ -175,7 +175,10 @@ export function openGenerator({ target = null, source = null, onUse = null, titl
   sheet.setAttribute('aria-hidden', 'false');
   syncInert();
   regen();
-  setTimeout(() => $('genApply').focus({ preventScroll: true }), 60);
+  const opened = ctx;
+  setTimeout(() => {
+    if (ctx === opened) $('genApply').focus({ preventScroll: true });
+  }, 60);
 }
 
 export function closeGenerator() {

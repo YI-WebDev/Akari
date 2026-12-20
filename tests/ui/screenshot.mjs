@@ -265,7 +265,9 @@ const scenarios = {
     await page.waitForSelector('#mainMenu.open');
     await settle(page, 500);
     await shot(page, 'mainmenu');
-    expect(await page.evaluate(() => document.activeElement?.id) === 'openHealth', 'the menu opens on its first item');
+    expect(await page.evaluate(() => document.activeElement?.id) === 'openDashboard', 'the menu opens on the dashboard');
+    await page.keyboard.press('ArrowDown');
+    expect(await page.evaluate(() => document.activeElement?.id) === 'openHealth', 'password health follows the dashboard');
     await page.keyboard.press('ArrowDown');
     expect(await page.evaluate(() => document.activeElement?.id) === 'openTrash', '↓ moves through the menu');
     await page.keyboard.press('Escape');

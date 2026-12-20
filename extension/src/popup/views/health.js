@@ -12,7 +12,7 @@ const LABELS = {
   weak: ['health.weak', '弱い'],
   reused: ['health.reused', '使い回し'],
   old: ['health.old', '古い'],
-  no2fa: ['health.no2fa', '2FA なし'],
+  no2fa: ['health.no2fa', '2FA 未登録'],
 };
 const issueLabel = (k) => t(LABELS[k][0], null, LABELS[k][1]);
 const isAction = (k) => ACTION_ISSUES.includes(k);
@@ -22,9 +22,11 @@ let sel = null;
 let rows = [];
 let restoreFocus = null;
 let screen = 'classic';
-let returnTo = '';
+let returnTo = null;
 let openBackup;
 let revision = 0;
+
+/** @typedef {{screen: string, tab: string, returnTo: {source: string, id: string | null} | null, id: string, index: number, scrollTop: number}} HealthOrigin */
 
 export const isHealthOpen = () => $('healthSheet').classList.contains('open');
 
@@ -77,7 +79,7 @@ function line(k, it) {
         ? t('health.lineOldYears', { n: years }, '最後の変更から {n} 年以上たっています。')
         : t('health.lineOldDays', { n: days }, '最後の変更から {n} 日たっています。');
     }
-    case 'no2fa': return t('health.lineNo2fa', null, '認証コード（2FA）もパスキーも未登録です。');
+    case 'no2fa': return t('health.lineNo2fa', null, 'Akari に認証コードもパスキーも未登録です（採点外）。');
     default: return '';
   }
 }
@@ -124,12 +126,16 @@ function renderList(c) {
   const L = $('hsList');
   clear(L);
   if (!rows.length) {
-    L.append(h('div', { class: 'hs-empty' }, h('span', { class: 'hs-empty-ico', 'aria-hidden': 'true' }, icon('check', 16)), emptyText(c)));
+    L.append(h('div', { class: 'hs-empty', id: 'hsEmpty' },
+      h('span', { class: 'hs-empty-ico', 'aria-hidden': 'true' }, icon(c.logins ? 'check' : 'key', 18)), emptyText(c)));
+    L.setAttribute('aria-describedby', 'hsEmpty');
+    L.removeAttribute('aria-activedescendant');
   } else {
     for (const it of rows) L.append(rowEl(it));
+    L.removeAttribute('aria-describedby');
+    L.setAttribute('aria-activedescendant', 'hs-row-' + sel);
   }
   L.setAttribute('aria-labelledby', 'hs-tab-' + tab);
-  L.setAttribute('aria-activedescendant', sel ? 'hs-row-' + sel : '');
 }
 
 function renderPane() {
@@ -168,23 +174,31 @@ function actions(it, list, action) {
     action && !pending ? h('button', { class: 'btn-fix', type: 'button', onclick: () => act('fix', it.id) }, t('health.fix', null, '強化する'), icon('arrowRight', 11, 2.6)) : null);
 }
 
-// A read requested by one view must not overwrite a later edit or a new visit.
+// Only data changes and a new visit invalidate a pending read. Navigation
+// within this sheet must let it finish in the currently selected view.
 function invalidateRefresh() {
   revision++;
   $('hsRefresh').removeAttribute('aria-busy');
 }
 
-function render() {
-  invalidateRefresh();
+function renderHeader(c) {
   const v = vaultById(S.vault);
+  const scope = t('保管庫: {name}', { name: S.vault === 'all' || !v ? t('すべて') : v.name });
+  $('hsSub').textContent = c ? scope + ' · ' + t('health.logins', { n: c.logins }, 'ログイン {n} 件') : scope;
+  const back = $('hsBack');
+  back.hidden = screen === 'overview';
+  back.title = screen === 'classic' ? t('ダッシュボードを開く') : t('ダッシュボードに戻る');
+  back.setAttribute('aria-label', back.title);
+  const closeTitle = screen === 'drill' || screen === 'expiry' ? t('閉じる') : t('閉じる (esc)');
+  $('healthSheet').querySelector('[data-close]').setAttribute('title', closeTitle);
+}
+
+function render(fallbackIndex = 0) {
   const dashboard = $('hsDashboard');
   const overview = screen === 'overview';
   const expiry = screen === 'expiry';
   const c = expiry ? null : healthCounts();
-  const scope = t('保管庫: {name}', { name: S.vault === 'all' || !v ? t('すべて') : v.name });
-  $('hsSub').textContent = c ? scope + ' · ' + t('health.logins', { n: c.logins }, 'ログイン {n} 件') : scope;
-  $('hsBack').hidden = screen === 'classic' || overview;
-  $('hsRefresh').hidden = !overview;
+  renderHeader(c);
   $('hsTabs').hidden = $('hsBody').hidden = overview || expiry;
   dashboard.hidden = !(overview || expiry);
   clear(dashboard);
@@ -192,14 +206,14 @@ function render() {
     clearResults();
     $('hsTitle').textContent = overview ? t('セキュリティダッシュボード') : t('dash.due', null, '期限切れ・期限間近');
     const items = S.items.filter(inVault);
-    if (expiry) renderExpiries(dashboard, items, (id) => act('show', id));
+    if (expiry) renderExpiries(dashboard, items, (id, index) => act('show', id, index));
     else renderDashboard(dashboard, items, c, { visit, backup: startBackup, issueLabel });
     dashboard.scrollTop = 0;
     return;
   }
   $('hsTitle').textContent = t('パスワード診断');
   rows = rowsOf(tab);
-  if (!rows.some((x) => x.id === sel)) sel = rows[0]?.id ?? null;
+  if (!rows.some((x) => x.id === sel)) sel = rows[Math.min(fallbackIndex, rows.length - 1)]?.id ?? null;
   renderTabs(c);
   renderList(c);
   renderPane();
@@ -209,6 +223,7 @@ function clearResults() {
   rows = [];
   for (const id of ['hsTabs', 'hsList', 'hsPane']) clear($(id));
   $('hsList').removeAttribute('aria-activedescendant');
+  $('hsList').removeAttribute('aria-describedby');
   $('hsList').removeAttribute('aria-labelledby');
 }
 
@@ -218,17 +233,31 @@ function startBackup() {
 }
 
 function visit(source, issue, id = null) {
-  returnTo = source;
+  returnTo = { source, id };
   screen = issue === 'expiry' ? 'expiry' : 'drill';
   if (screen === 'drill') tab = issue;
   sel = id;
   render();
+  focusResults();
+}
+
+// The order of priorities and expirations can change while editing.
+function dashboardItem(id) {
+  return Array.from($('hsDashboard').querySelectorAll('button')).find((button) => button.dataset.id === id);
+}
+
+function focusResults(scrollTop = 0, index = 0) {
   if (screen === 'expiry') {
-    $('hsDashboard').querySelector('button')?.focus({ preventScroll: true });
+    const box = $('hsDashboard');
+    box.scrollTop = scrollTop;
+    const buttons = box.querySelectorAll('button');
+    const target = dashboardItem(sel) || buttons[Math.min(index, buttons.length - 1)] || $('hsTitle');
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'nearest' });
   } else {
     $('hsList').focus({ preventScroll: true });
     $('hsPane').scrollTop = 0;
-    $('hsList').scrollTop = 0;
+    $('hsList').scrollTop = scrollTop;
     if (sel) $('hs-row-' + sel)?.scrollIntoView({ block: 'nearest' });
   }
 }
@@ -236,8 +265,10 @@ function visit(source, issue, id = null) {
 function backToDashboard() {
   screen = 'overview';
   render();
-  const source = $(returnTo);
-  (source && !source.matches(':disabled') ? source : $('hsTitle')).focus({ preventScroll: true });
+  const source = returnTo?.id ? dashboardItem(returnTo.id) : $(returnTo?.source || 'sdReview');
+  const fallback = $('sdReview') || $('sdCheck') || $('hsTitle');
+  (source && !source.matches(':disabled') ? source : fallback).focus({ preventScroll: true });
+  returnTo = null;
 }
 
 function setTab(k) {
@@ -260,9 +291,24 @@ function select(id, { focusList = false } = {}) {
   if (focusList) $('hsList').focus({ preventScroll: true });
 }
 
-function act(kind, id) {
+function act(kind, id, index = rows.findIndex((row) => row.id === id)) {
+  // Remember the route only, never a report, a credential or a DOM subtree.
+  const origin = {
+    screen, tab, returnTo, id, index: Math.max(0, index),
+    scrollTop: $(screen === 'expiry' ? 'hsDashboard' : 'hsList').scrollTop,
+  };
   closeHealth({ restore: false });
-  emit('healthAct', id, kind);
+  emit('healthAct', id, kind, origin);
+}
+
+/** @param {HealthOrigin} origin */
+export function healthReturnButton(origin) {
+  const expiry = origin.screen === 'expiry';
+  return h('button', {
+    type: 'button', id: 'hsReturn', class: 'btn-mini hs-back', 'aria-haspopup': 'dialog', 'aria-controls': 'healthSheet',
+    onclick: () => openHealth({ origin }),
+  }, icon('chevLeft', 13), expiry ? t('有効期限の一覧に戻る') : t('パスワード診断に戻る'),
+  expiry ? null : h('span', {}, issueLabel(origin.tab)));
 }
 
 export function escapeHealth() {
@@ -270,8 +316,19 @@ export function escapeHealth() {
   else closeHealth();
 }
 
+function wrapTab(e) {
+  const stops = e.currentTarget.querySelectorAll(':is(button:enabled, [tabindex="0"]):not([tabindex="-1"], [hidden], [hidden] *)');
+  const first = stops[0];
+  const last = stops[stops.length - 1];
+  const beforeFirst = e.target === $('hsTitle') && $('hsBack').hidden;
+  if (e.shiftKey ? e.target !== first && !beforeFirst : e.target !== last) return;
+  e.preventDefault();
+  (e.shiftKey ? last : first).focus();
+}
+
 function onKeys(e) {
   if (isComposing(e)) return;
+  if (e.key === 'Tab') return wrapTab(e);
   if (e.target.closest('#hsTabs')) {
     const i = TABS.indexOf(tab);
     const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: TABS.length - 1 }[e.key];
@@ -293,21 +350,30 @@ function onKeys(e) {
   }
 }
 
-export function openHealth({ dashboard = false } = {}) {
-  restoreFocus = keepFocus();
-  screen = dashboard ? 'overview' : 'classic';
-  render();
+/** @param {{dashboard?: boolean, origin?: HealthOrigin | null}} [options] */
+export function openHealth({ dashboard = false, origin = null } = {}) {
+  invalidateRefresh();
+  // A refresh can replace the original detail button or remove its item.
+  restoreFocus = origin ? () => ($('hsReturn') || $('list')).focus({ preventScroll: true }) : keepFocus();
+  screen = origin?.screen ?? (dashboard ? 'overview' : 'classic');
+  returnTo = origin?.returnTo ?? null;
+  if (origin) {
+    tab = origin.tab;
+    sel = origin.id;
+  }
+  render(origin?.index);
   const sheet = $('healthSheet');
   $('scrim').classList.add('on');
   sheet.classList.add('open');
   sheet.setAttribute('aria-hidden', 'false');
-  $('hsList').scrollTop = 0;
   syncInert();
-  (dashboard ? $('sdReview') || $('hsTitle') : $('hsList')).focus({ preventScroll: true });
+  if (dashboard) ($('sdReview') || $('hsTitle')).focus({ preventScroll: true });
+  else focusResults(origin?.scrollTop, origin?.index);
 }
 
 export function closeHealth({ restore = true } = {}) {
   const sheet = $('healthSheet');
+  if (S.phase !== 'main') { sel = null; tab = 'action'; }
   if (!sheet.classList.contains('open')) return;
   invalidateRefresh();
   sheet.classList.remove('open');
@@ -316,8 +382,7 @@ export function closeHealth({ restore = true } = {}) {
   clearResults();
   clear($('hsDashboard'));
   $('hsSub').textContent = '';
-  returnTo = '';
-  if (S.phase !== 'main') { sel = null; tab = 'action'; }
+  returnTo = null;
   syncInert();
   if (restore) restoreFocus?.();
   restoreFocus = null;
@@ -336,10 +401,15 @@ function dataChanged() {
 
 function redraw() {
   const prev = document.activeElement;
-  render();
+  const index = rows.findIndex((row) => row.id === sel);
+  const top = $('hsDashboard').scrollTop;
+  render(Math.max(0, index));
+  if (screen === 'expiry') $('hsDashboard').scrollTop = top;
+  if (index >= 0 && sel) $('hs-row-' + sel)?.scrollIntoView({ block: 'nearest' });
   if (prev && !prev.isConnected) {
-    const next = $(prev.id);
-    (next && !next.matches(':disabled') ? next : $('hsTitle')).focus({ preventScroll: true });
+    const id = prev.getAttribute('data-id');
+    const next = id ? dashboardItem(id) : $(prev.id);
+    (next && !next.matches(':disabled') ? next : $('hsTitle')).focus();
   }
 }
 

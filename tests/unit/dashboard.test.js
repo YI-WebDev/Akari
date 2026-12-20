@@ -4,7 +4,8 @@ import * as health from '../../extension/src/lib/health.js';
 import { DAY_MS } from '../../extension/src/shared/time.js';
 import { daysUntil } from '../../extension/src/popup/views/format.js';
 import { compileQuery } from '../../extension/src/popup/search.js';
-import { expiryEntries, backupLabel, priorityLogins } from '../../extension/src/popup/views/dashboard.js';
+import { expiryEntries, backupLabel, priorityLogins, renderDashboard, renderExpiries } from '../../extension/src/popup/views/dashboard.js';
+import { createDocument, event } from './_fake-dom.js';
 import {
   S, clearSecrets, healthCounts, setItems, setTrash, setVaultFilter, issuesOf, removeItems, replaceItem,
 } from '../../extension/src/popup/state.js';
@@ -121,4 +122,59 @@ test('backup labels distinguish no record, read errors and the recorded date', (
   for (const value of [null, {}, { lastAt: 'invalid' }, { lastAt: Infinity }]) {
     assert.equal(backupLabel(value), '取得できません');
   }
+});
+
+function dashboard(t, items) {
+  const doc = createDocument();
+  globalThis.document = doc;
+  globalThis.Node = doc.body.constructor;
+  t.after(() => {
+    delete globalThis.document;
+    delete globalThis.Node;
+  });
+  setItems(items);
+  const visits = [];
+  renderDashboard(doc.body, items, healthCounts(now), {
+    visit: (...args) => visits.push(args), backup: () => visits.push(['backup']), issueLabel: (k) => k,
+  });
+  const byId = (id) => doc.body.all().find((el) => el.getAttribute('id') === id);
+  return { visits, byId, host: doc.body };
+}
+
+test('the dashboard links to all findings, specific categories and the correct login for repeated titles', (t) => {
+  const items = ['a', 'b', 'c', 'd'].map((id) => login(id, '1234', { title: 'Demo', username: id + '@example.test' }));
+  const { visits, byId, host } = dashboard(t, items);
+  assert.match(host.textContent, /要対応 4 件/);
+  assert.match(host.textContent, /優先度の高い 3 件/);
+  assert.equal(host.find('sd-login').length, 3);
+  assert.equal(byId('sd-priority-1').dataset.id, 'b');
+  assert.match(byId('sd-priority-1').textContent, /b@example\.test/);
+  assert.equal(byId('sd-old').getAttribute('disabled'), '');
+  for (const id of ['sdReview', 'sd-weak', 'sd-reused', 'sd-priority-1', 'sdBackup']) byId(id).dispatch(event('click'));
+  assert.deepEqual(visits, [
+    ['sdReview', 'action'], ['sd-weak', 'weak'], ['sd-reused', 'reused'], ['sd-priority-1', 'action', 'b'], ['backup'],
+  ]);
+});
+
+test('a clean score keeps a route to password health even when there are no advisory items', (t) => {
+  const { visits, byId } = dashboard(t, [login('passkey', 'Dummy-Login!7eSbX2', { passkeys: [{ id: 'dummy' }] })]);
+  assert.equal(byId('sdScore').textContent, '100');
+  assert.equal(byId('sd-no2fa').getAttribute('disabled'), '');
+  byId('sdCheck').dispatch(event('click'));
+  assert.deepEqual(visits, [['sdCheck', 'action']]);
+});
+
+test('expiration navigation keeps item identity when names match and never renders private fields', (t) => {
+  const items = ['2021-04', '2020-03'].map((expiry, i) =>
+    ({ id: 'card' + i, title: 'Card', type: 'card', fields: { expiry, number: 'dummy-private' } }));
+  const { visits, byId, host } = dashboard(t, items);
+  byId('sdExpiry').dispatch(event('click'));
+  assert.deepEqual(visits, [['sdExpiry', 'expiry']]);
+  host.replaceChildren();
+  renderExpiries(host, items, (id, index) => visits.push([id, index]));
+  const rows = host.find('sd-expiry-row');
+  assert.deepEqual(rows.map((row) => row.dataset.id), ['card1', 'card0']);
+  rows[1].dispatch(event('click'));
+  assert.deepEqual(visits.at(-1), ['card0', 1]);
+  assert.doesNotMatch(host.textContent, /dummy-private/);
 });

@@ -117,9 +117,7 @@ test('reduced motion preserves focus when opening or revisiting the dashboard an
   const { page } = await popup(t);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.click('#menuBtn');
-  await page.waitForSelector('#openHealth:focus');
-  await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('ArrowDown');
+  await page.waitForSelector('#openDashboard:focus');
   await page.keyboard.press('Enter');
   await page.waitForSelector('#sdReview:focus');
   await page.keyboard.press('Enter');
@@ -131,6 +129,8 @@ test('reduced motion preserves focus when opening or revisiting the dashboard an
   await page.keyboard.press('Escape');
   await page.waitForSelector('#menuBtn:focus');
   await page.click('#menuBtn');
+  await page.waitForSelector('#openDashboard:focus');
+  await page.keyboard.press('ArrowDown');
   await page.waitForSelector('#openHealth:focus');
   await page.keyboard.press('Enter');
   await page.waitForSelector('#hsList:focus');
@@ -140,10 +140,12 @@ test('reduced motion preserves focus when opening or revisiting the dashboard an
 test('keyboard-only navigation keeps focus and a saved change updates all affected checks', async (t) => {
   const { page } = await popup(t);
   await page.click('#menuBtn');
+  await page.waitForSelector('#openDashboard:focus');
+  await page.keyboard.press('ArrowDown');
   await page.waitForSelector('#openHealth:focus');
   await page.keyboard.press('ArrowDown');
   await page.waitForSelector('#openTrash:focus');
-  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Home');
   await page.waitForSelector('#openDashboard:focus');
   await page.keyboard.press('Enter');
   await page.waitForSelector('#sdReview:focus');
@@ -167,6 +169,13 @@ test('keyboard-only navigation keeps focus and a saved change updates all affect
   await page.waitForSelector('.ed-totp .totp-code');
   await page.click('.ed-foot .btn-primary');
   await page.waitForSelector('#editor[hidden]', { state: 'attached' });
+  await page.waitForSelector('#hsReturn:focus');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#hsList:focus');
+  assert.equal(await page.textContent('.hs-title'), 'Zeta');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#sdReview:focus');
+  await page.keyboard.press('Escape');
   await overview(page);
   assert.equal(await page.textContent('#sdScore'), '66');
   assert.equal(await page.textContent('#sd-weak strong'), '1');
@@ -494,4 +503,256 @@ test('an in-flight backup read cannot repopulate the dashboard after a lock', as
   assert.equal(await page.textContent('#hsDashboard'), '');
   assert.equal(await page.textContent('#hsSub'), '');
   assert.equal(await page.locator('#hsList .hs-row').count(), 0);
+});
+
+test('security menu explains both destinations, and the shortcut reaches the dashboard in one step', async (t) => {
+  const { page } = await popup(t);
+  await page.click('#menuBtn');
+  assert.deepEqual(await page.locator('#mainMenu button').evaluateAll((buttons) => buttons.map((b) => b.id)),
+    ['openDashboard', 'openHealth', 'openTrash', 'manageVaults', 'openSettings']);
+  assert.match(await page.textContent('#openDashboard'), /スコア/);
+  assert.match(await page.textContent('#openHealth'), /要対応\s*2/);
+  await page.click('#openHealth');
+  await page.waitForSelector('#hsList:focus');
+  await page.click('#hsBack');
+  await page.waitForSelector('#sdReview:focus');
+  assert.match(await page.textContent('#sdReview'), /パスワード診断/);
+  await page.click('#sdReview');
+  await page.waitForSelector('#hsList:focus');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#sdReview:focus');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#menuBtn:focus');
+});
+
+test('password health remains reachable with no action items, including an empty vault', async (t) => {
+  const { page, send } = await popup(t, { items: [] });
+  await overview(page);
+  await page.getByRole('button', { name: 'パスワード診断を開く' }).click();
+  await page.waitForSelector('#hsList:focus');
+  assert.match(await page.textContent('#hsList'), /まだありません/);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#sdCheck:focus');
+  assert.ok((await send('vault/saveItem', { item: sample[0] })).ok);
+  await page.click('#hsRefresh');
+  await page.waitForSelector('#sdScore:text-is("100")');
+  await page.click('#sdCheck');
+  await page.waitForSelector('#hs-tab-no2fa[aria-selected="true"]');
+  assert.equal(await page.textContent('.hs-title'), 'Alpha');
+});
+
+test('details return to the same diagnostic tab, login and dashboard trigger without copying', async (t) => {
+  const { page } = await popup(t);
+  await overview(page);
+  await page.click('#sd-reused');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#list:focus');
+  await page.focus('#hsReturn');
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await page.waitForSelector('#hsList:focus');
+  assert.equal(await page.textContent('.hs-title'), 'Zeta');
+  assert.equal(await page.getAttribute('#hs-tab-reused', 'aria-selected'), 'true');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#sd-reused:focus');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#hsReturn:focus');
+  assert.equal(await page.evaluate(() => window.copyAttempts), 0);
+  await page.click('#list .row:has-text("Alpha")');
+  assert.equal(await page.locator('#hsReturn').count(), 0);
+  await page.click('#list .row:has-text("Zeta")');
+  assert.equal(await page.locator('#hsReturn').count(), 0);
+});
+
+test('a direct check returns from the generator and details without adding an extra Escape step', async (t) => {
+  const { page } = await popup(t, { settings: { language: 'en', theme: 'light' } });
+  await page.click('#menuBtn');
+  await page.click('#openHealth');
+  await page.click('#hs-tab-weak');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('End');
+  await page.click('#hsPane .btn-fix');
+  await page.waitForSelector('#genSheet.open');
+  await page.waitForSelector('#genApply:focus');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#hsReturn:focus');
+  await page.getByRole('button', { name: /Back to password health/i }).click();
+  await page.waitForSelector('#hsList:focus');
+  assert.equal(await page.getAttribute('#hs-tab-weak', 'aria-selected'), 'true');
+  assert.equal(await page.textContent('.hs-title'), 'Zeta');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#hsReturn:focus');
+  assert.equal(await page.locator('#healthSheet.open').count(), 0);
+});
+
+test('expiry details restore the same expiry, then the overview, and a lock clears the route', async (t) => {
+  const { page, send } = await popup(t, { items: [sample[3], { title: 'Later', type: 'card', fields: { expiry: '2021-11' } }] });
+  await overview(page);
+  await page.click('#sdExpiry');
+  await page.click('.sd-expiry-row:has-text("Later")');
+  await page.click('#hsReturn:has-text("期限")');
+  await page.waitForSelector('.sd-expiry-row:focus:has-text("Later")');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#sdExpiry:focus');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#hsReturn:focus');
+  assert.ok((await send('vault/lock')).ok);
+  await page.waitForSelector('#app[data-phase="locked"]');
+  assert.equal(await page.locator('#hsReturn').count(), 0);
+  assert.equal(await page.textContent('#hsDashboard'), '');
+});
+
+test('Tab stays inside the current security view, including when the check is empty', async (t) => {
+  const { page } = await popup(t, { items: [] });
+  await page.click('#menuBtn');
+  await page.waitForSelector('#openDashboard:focus');
+  // Also exercise the first frame, before the sheet finishes sliding in.
+  const firstFrame = await page.evaluate(() => {
+    document.getElementById('openDashboard').click();
+    const end = document.getElementById('sdBackup');
+    end.focus();
+    end.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    return document.activeElement.id;
+  });
+  assert.equal(firstFrame, 'hsRefresh');
+  await page.focus('#sdBackup');
+  await page.keyboard.press('Tab');
+  await page.waitForSelector('#hsRefresh:focus');
+  await page.keyboard.press('Shift+Tab');
+  await page.waitForSelector('#sdBackup:focus');
+  await page.click('#sdCheck');
+  await page.keyboard.press('Tab');
+  await page.waitForSelector('#hsBack:focus');
+  await page.keyboard.press('Shift+Tab');
+  await page.waitForSelector('#hsList:focus');
+});
+
+test('refresh while back in diagnostics restores focus to the rebuilt detail, or the list if removed', async (t) => {
+  const { page, send } = await popup(t);
+  await page.click('#menuBtn');
+  await page.click('#openHealth');
+  await page.click('#hsPane .hs-acts button:first-child');
+  const title = await page.getAttribute('.d-title', 'title');
+  const item = (await send('vault/getAll')).data.items.find((it) => it.title === title);
+  for (const remove of [false, true]) {
+    await page.click('#hsReturn');
+    if (remove) assert.ok((await send('vault/deleteItem', { id: item.id })).ok);
+    await page.click('#hsRefresh');
+    await page.waitForSelector('#hsRefresh:focus:not([aria-busy])');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(remove ? '#list:focus' : '#hsReturn:focus');
+    assert.equal(await page.locator('#hsReturn').count(), remove ? 0 : 1);
+  }
+});
+
+test('returning to a long list preserves its position, even after other tabs were opened', async (t) => {
+  const { page } = await popup(t, { items: Array.from({ length: 14 }, (_, i) =>
+    ({ title: 'Sample ' + String(i).padStart(2, '0'), password: dummy })) });
+  await overview(page);
+  await page.click('#sd-reused');
+  await page.keyboard.press('End');
+  const top = () => page.locator('#hsList').evaluate((el) => el.scrollTop);
+  const scroll = await top();
+  assert.ok(scroll > 0);
+  await page.keyboard.press('Enter');
+  await overview(page);
+  await page.click('#sd-weak');
+  await page.click('#healthSheet [data-close]');
+  await page.click('#hsReturn');
+  assert.equal(await page.textContent('.hs-title'), 'Sample 13');
+  assert.equal(await page.getAttribute('#hs-tab-reused', 'aria-selected'), 'true');
+  assert.ok(Math.abs((await top()) - scroll) <= 1);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#sd-reused:focus');
+});
+
+test('a refresh that reorders a long diagnostic list keeps its active row in view', async (t) => {
+  const { page, send } = await popup(t, { items: Array.from({ length: 14 }, (_, i) =>
+    ({ title: 'Entry ' + String(i).padStart(2, '0'), password: dummy })) });
+  await overview(page);
+  await page.click('#sdReview');
+  await page.keyboard.press('End');
+  const selected = page.locator('#hsList [aria-selected="true"]');
+  const id = await selected.getAttribute('data-id');
+  assert.ok((await send('vault/saveItem', { item: { id, title: 'At the start' } })).ok);
+  await page.click('#hsRefresh');
+  await page.waitForSelector('.hs-title:text-is("At the start")');
+  assert.equal(await selected.getAttribute('data-id'), id);
+  assert.ok(await selected.evaluate((row) => {
+    const box = row.parentElement.getBoundingClientRect();
+    const rect = row.getBoundingClientRect();
+    return rect.top >= box.top && rect.bottom <= box.bottom;
+  }));
+});
+
+test('immediately cancelling Strengthen never lets a closing generator reclaim focus', async (t) => {
+  const { page } = await popup(t);
+  await overview(page);
+  await page.click('#sdReview');
+  const visible = await page.evaluate(() => {
+    document.querySelector('#hsPane .btn-fix').click();
+    const shown = getComputedStyle(document.getElementById('genSheet')).visibility;
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    return shown;
+  });
+  assert.equal(visible, 'visible');
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('genSheet')).visibility === 'hidden');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'hsReturn');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#hsList:focus');
+  assert.equal(await page.evaluate(() => window.copyAttempts), 0);
+});
+
+test('five-digit counts keep all diagnostic tab names readable within the popup', async (t) => {
+  const { page } = await popup(t, { items: [] });
+  await page.evaluate(async () => {
+    const { setItems } = await import('./state.js');
+    setItems(Array.from({ length: 10001 }, (_, i) => ({
+      type: 'login', id: 'dummy-' + i, title: 'Example', password: '1234', createdAt: i ? Date.now() : 1, vault: 'personal',
+    })));
+  });
+  await overview(page);
+  await page.click('#sd-old');
+  await page.evaluate(() => document.fonts.ready);
+  assert.equal(await page.textContent('#hs-tab-action .hs-n'), '10001/10001');
+  assert.deepEqual(await page.locator('#hsTabs, .hs-tab, .hs-name').evaluateAll((els) =>
+    els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.id || el.textContent)), []);
+});
+
+test('switching tabs during a refresh preserves the read and the selected diagnostic category', async (t) => {
+  const { page, send } = await popup(t);
+  await overview(page);
+  await page.click('#sdReview');
+  const removed = await page.locator('#hsList [aria-selected="true"]').getAttribute('data-id');
+  assert.ok((await send('vault/deleteItem', { id: removed })).ok);
+  await page.evaluate(() => {
+    const sendMessage = chrome.runtime.sendMessage.bind(chrome.runtime);
+    chrome.runtime.sendMessage = (msg) => msg.type === 'vault/getAll'
+      ? new Promise((resolve) => { window.release = () => resolve(sendMessage(msg)); }) : sendMessage(msg);
+  });
+  await page.click('#hsRefresh');
+  await page.waitForFunction(() => !!window.release);
+  await page.click('#hs-tab-reused');
+  assert.equal(await page.getAttribute('#hsRefresh', 'aria-busy'), 'true');
+  await page.evaluate(() => window.release());
+  await page.waitForSelector('#hsRefresh:not([aria-busy])');
+  await page.waitForSelector('#hs-tab-reused:focus[aria-selected="true"]');
+  assert.equal(await page.locator('#hsList .hs-row').count(), 0);
+  assert.equal(await page.textContent('#hs-tab-action .hs-n'), '1/2');
+});
+
+test('fixing the final expiry returns to the adjacent item in the list', async (t) => {
+  const { page } = await popup(t, { items: Array.from({ length: 12 }, (_, i) =>
+    ({ title: 'Passport ' + i, type: 'passport', fields: { expiry: (2000 + i) + '-01-01' } })) });
+  await overview(page);
+  await page.click('#sdExpiry');
+  await page.locator('.sd-expiry-row').last().click();
+  await page.click('#detail .d-acts button[aria-label="編集"]');
+  await page.fill('#edF-expiry', '2099-01-01');
+  await page.click('.ed-foot .btn-primary');
+  await page.click('#hsReturn');
+  assert.equal(await page.locator('.sd-expiry-row').count(), 11);
+  assert.equal(await page.textContent('.sd-expiry-row:focus .sd-title'), 'Passport 10');
 });
