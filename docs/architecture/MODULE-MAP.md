@@ -9,8 +9,8 @@
 |---|---:|---|
 | `sw.js` | 8 | 入口。各サービスを読み込む |
 | `router.js` | 45 | メッセージの登録と送り手の確認（S-2）。`AkariError` の詳細だけを返す |
-| `vault-service.js` | 758 | 鍵、記録の読み書き、解除・ロック・自動ロック、パスワード変更、設定、バックアップ、直列キュー、鍵世代（S-1, S-3〜S-5, S-9） |
-| `vault-items.js` | 292 | 項目・ゴミ箱・パスキー削除・アプリ紐付け・保管庫・既定メール・添付の操作。`mutateData` と `unlocked()` だけを使い鍵に触れない（ADR 0004） |
+| `vault-service.js` | 980 | 鍵、記録の読み書き、解除・ロック・自動ロック、パスワード変更、設定、バックアップ、直列キュー、鍵世代（S-1, S-3〜S-5, S-9） |
+| `vault-items.js` | 387 | 項目・ゴミ箱・パスキー削除・アプリ紐付け・保管庫・既定メール・添付の操作と他製品からの取り込み。保管庫のデータ鍵に触れずに `mutateData` と `unlocked()` を使う（ADR 0004） |
 | `autofill-service.js` | 486 | 自動入力の候補、入力、保存の提案 |
 | `passkey-service.js` | 511 | WebAuthn の作成・認証の仲介 |
 | `clipboard.js` | 77 | クリップボードの消去予約（offscreen 経由） |
@@ -34,6 +34,7 @@
 | `generator.js`, `wordlist.js`, `strength.js`, `health.js` | パスワード生成・強度・健全性 |
 | `qr.js` | QR の読み取り（`OffscreenCanvas` のみ） |
 | `bitwarden-format.js`, `import/`, `export/` | 他製品との取り込み・書き出し形式 |
+| `import/attachments.js` | 各形式の添付をアイテムごとに解決。ZIP 内の照合、埋め込みデータの読み取り、サイズと件数の制限、除外件数の集計 |
 
 ## shared/
 

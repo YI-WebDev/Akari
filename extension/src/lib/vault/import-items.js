@@ -74,10 +74,35 @@ function importFields(raw, vaultId) {
   return fields;
 }
 
-export async function addImportedItems(data, list, vaultId, nowMs = Date.now()) {
+// Login deduplication deliberately ignores titles and URL paths. A previously
+// imported file, however, must have one definite owner in the chosen vault.
+function indexItems(items, fileTargets) {
+  const seen = new Map();
+  const ambiguous = new Set();
+  for (const item of items) {
+    const key = duplicateKey(item);
+    if (seen.has(key)) ambiguous.add(key);
+    seen.set(key, item);
+  }
+  return (item, raw) => {
+    const key = duplicateKey(item);
+    const same = seen.get(key);
+    if (!same) seen.set(key, item);
+    if (raw.importFiles && !ambiguous.has(key) && (!same || sameFileOwner(same, item))) {
+      fileTargets?.set(raw, { item: same || item, existing: !!same });
+    }
+    return same;
+  };
+}
+
+function sameFileOwner(stored, item) {
+  return stored.vault === item.vault && stored.title === item.title && stored.url === item.url;
+}
+
+export async function addImportedItems(data, list, vaultId, nowMs = Date.now(), fileTargets = null) {
   if (!Array.isArray(list) || list.length > MAX_IMPORT_ITEMS) throw invalid('Too many items');
   if (!data.vaults.some((v) => v.id === vaultId)) throw invalid('Unknown vault');
-  const seen = new Map(data.items.map((it) => [duplicateKey(it), it]));
+  const findOrRemember = indexItems(data.items, fileTargets);
   const takenCredentialIds = new Set();
   const takenAccountKeys = new Set();
   const accountKey = (pk) => pk.rpId + '\n' + pk.userHandle;
@@ -116,10 +141,8 @@ export async function addImportedItems(data, list, vaultId, nowMs = Date.now()) 
       ...fields, createdAt, updatedAt,
       ...(login && { passkeys: [], passwordUpdatedAt: fields.password ? updatedAt : null }),
     }, nowMs);
-    const key = duplicateKey(item);
-    const same = seen.get(key);
-    const isDuplicate = !!same;
-    if (isDuplicate) {
+    const same = findOrRemember(item, raw);
+    if (same) {
       out.duplicates++;
       if (login && (same.type ?? 'login') === 'login') {
         if (!Array.isArray(same.passkeys)) same.passkeys = [];
@@ -131,7 +154,6 @@ export async function addImportedItems(data, list, vaultId, nowMs = Date.now()) 
       }
       continue;
     }
-    seen.set(key, item);
     if (login) out.passkeys += await takePasskeys(raw, item.passkeys);
     data.items.push(item);
     out.added++;

@@ -72,6 +72,9 @@ export async function parseImport({ source, file, password }) {
   const out = await parse(opened, { password, source: id });
   const items = out.items.map(makeImported).filter(Boolean);
   const skipped = (out.skipped || 0) + (out.items.length - items.length);
-  if (!items.length) throw new ImportError('EMPTY', t('読み込めるアイテムが見つかりませんでした'));
-  return { source: id, items, skipped, warnings: out.warnings || [] };
+  if (!items.length) throw new ImportError('EMPTY', out.skippedAttachments
+    ? t('添付ファイルを読み込めませんでした。元のアプリで添付ファイルを含めて書き出し、ファイルのサイズと形式を確認してください。')
+    : t('読み込めるアイテムが見つかりませんでした'));
+  return { source: id, items, skipped, warnings: out.warnings || [],
+    ...(out.skippedAttachments && { skippedAttachments: out.skippedAttachments }) };
 }

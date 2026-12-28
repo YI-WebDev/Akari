@@ -6,6 +6,8 @@ export default {
   'ファイルが大きすぎます（64 MB まで）': 'The file is too large (64 MB max)',
   '復号したファイルの形式が分かりませんでした': 'Could not tell the format of the decrypted file',
   '読み込めるアイテムが見つかりませんでした': 'No items to import were found',
+  '添付ファイルを読み込めませんでした。元のアプリで添付ファイルを含めて書き出し、ファイルのサイズと形式を確認してください。':
+    'Could not read any attachments. Export the data with attachments included and check the file size and format.',
   '{what} の JSON として読めませんでした': 'Could not read the {what} file as JSON',
   'CSV の行が多すぎます（{max} 行まで）': 'Too many CSV rows ({max} max)',
   'CSV の列が多すぎます（{max} 列まで）': 'Too many CSV columns ({max} max)',
@@ -18,6 +20,10 @@ export default {
   'ZIP の目次が壊れています': 'The ZIP directory is corrupt',
   'パスワード付き ZIP には対応していません。暗号化せずに書き出してください': 'Password-protected ZIP files are not supported. Export without encryption',
   'ZIP のエントリが壊れています': 'A ZIP entry is corrupt',
+  'ZIP に複数の書き出しデータがあります。元のアプリから書き出した ZIP を 1 つずつ選んでください。':
+    'This ZIP contains multiple exports. Choose one original export archive at a time.',
+  'Chrome の送信上限（64 MiB）を超えます。移行元でデータを分けて書き出し、1 つずつ選んでください。':
+    'This exceeds the Chrome message limit (64 MiB). Export smaller batches from the original app and select one at a time.',
   'ZIP の圧縮方式 {method} には対応していません': 'ZIP compression method {method} is not supported',
 
   '{label} の CSV ではないようです（Title, URL, Username, Password の列が見つかりません）':
@@ -85,8 +91,7 @@ export default {
 
   '{kind} {n} 件をセキュアノートとして読み込みました': 'Imported as secure notes: {kind} ({n})',
   '種類の分からないアイテム {n} 件をセキュアノートとして読み込みました': 'Imported as secure notes: items of unknown type ({n})',
-  '添付ファイル {n} 件は読み込まれません': 'Attachments are not imported ({n})',
-  '添付ファイル・ドキュメントの中身 {n} 件は読み込まれません': 'Attachments and document contents are not imported ({n})',
+  '添付ファイル {n} 件は読み込まれません': '{n} attachment(s) will be skipped',
   '読み取れない TOTP 設定 {n} 件はカスタムフィールドに残しました': 'Unreadable TOTP settings kept as extra fields ({n})',
   'パスキー {n} 件は Akari が対応していない形式（P-256 以外など）のため読み込めませんでした':
     'Passkeys not imported: format not supported by Akari, such as non-P-256 keys ({n})',
@@ -290,6 +295,8 @@ export default {
   'import.label.proton.yahoo': 'Yahoo',
   'import.label.proton.instagram': 'Instagram',
   'import.skippedAttachments': '{n} attachment(s) not imported',
+  'import.attachmentLimits': 'Up to {size} MiB per file, {count} files per item and {total} MiB in total. Missing files are also added to matching items.',
+  '除外アイテム': 'Skipped items',
   'import.skippedItems': '{n} item(s) could not be read',
   'import.skippedItemsWhy': 'This version of Akari cannot read their format',
   'import.skippedWhy': 'Data missing or over the size limit',

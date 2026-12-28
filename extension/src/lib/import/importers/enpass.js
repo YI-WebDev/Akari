@@ -1,6 +1,7 @@
 import { ImportError, fieldsToNote, parseOtp, toMs, bytesToText, parseJson } from '../model.js';
 import { t } from '../../../shared/i18n.js';
 import { L, fromEntries, LABEL_RULES } from './_fields.js';
+import { encodedFile, ImportAttachments } from '../attachments.js';
 
 const KINDS = {
   creditcard: 'クレジットカード', identity: '個人情報', finance: '金融情報', license: 'ライセンス',
@@ -54,6 +55,11 @@ const toEntry = (f) => ({
 });
 const toExtra = (e) => ({ label: e.label, value: e.value, secret: e.secret });
 
+function enpassFiles(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map((a) => encodedFile(a?.name, a?.data, { mime: a?.kind, size: a?.size }));
+}
+
 export async function parse(file) {
   const json = parseJson(bytesToText(file.bytes), 'Enpass');
   if (!json || typeof json !== 'object' || !Array.isArray(json.items)) {
@@ -61,15 +67,16 @@ export async function parse(file) {
   }
   const items = [];
   const converted = {};
-  let skipped = 0, attachments = 0, badTotp = 0;
+  const attachments = new ImportAttachments();
+  let skipped = 0, badTotp = 0;
 
   for (const it of json.items) {
     if (!it || typeof it !== 'object' || flag(it.trashed)) { skipped++; continue; }
-    if (Array.isArray(it.attachments)) attachments += it.attachments.length;
     const fields = (Array.isArray(it.fields) ? it.fields : [])
       .filter((f) => f && !flag(f.deleted) && f.type !== 'section' && str(f.value));
     const base = {
       title: it.title,
+      ...await attachments.forItem(enpassFiles(it.attachments)),
       fav: flag(it.favorite),
       createdAt: toMs(it.createdAt ?? it.created_at),
       updatedAt: toMs(it.updated_at ?? it.updatedAt),
@@ -117,7 +124,6 @@ export async function parse(file) {
   }
 
   const warnings = Object.entries(converted).map(([k, n]) => t('{kind} {n} 件をセキュアノートとして読み込みました', { kind: t(k), n }));
-  if (attachments) warnings.push(t('添付ファイル {n} 件は読み込まれません', { n: attachments }));
   if (badTotp) warnings.push(t('読み取れない TOTP 設定 {n} 件はカスタムフィールドに残しました', { n: badTotp }));
-  return { items, skipped, warnings };
+  return attachments.finish({ items, skipped, warnings });
 }

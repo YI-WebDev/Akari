@@ -44,6 +44,24 @@ export interface VaultInfo {
   hue: number;
 }
 
+/** A file in vault/importItems. Only plaintext bytes (base64) and display data cross this boundary. */
+export interface ImportFile {
+  name: string;
+  mime: string;
+  data: string;
+}
+
+export interface ImportedItem {
+  importFiles?: ImportFile[];
+  [field: string]: unknown;
+}
+
+export interface FileImportCounts {
+  attachments: number;
+  duplicateAttachments: number;
+  skippedAttachments: number;
+}
+
 /** One item, as lib/vault/items.js normalises it. Type-specific fields are left open on purpose. */
 export interface Item {
   id: string;

@@ -80,8 +80,8 @@ export default {
   'vaults.deleted': 'Vault "{name}" deleted',
   'vaults.movedN': 'Moved {n} items to "{name}"',
 
-  '別のパスワードマネージャーから移行するには、そのアプリでデータを書き出してから、ここで読み込みます。読み込んだら、書き出したファイルは削除してください。':
-    'To move from another password manager, export your data from that app, then import it here. After importing, delete the exported file.',
+  '移行元のアプリでデータを書き出し、ここで読み込みます。添付ファイル入りの ZIP は解凍せずに選んでください。':
+    'Export your data from the other app, then import it here. If the ZIP includes attachments, choose it without extracting it.',
   '読み込み元': 'Source',
   'ファイル': 'File',
   '確認': 'Review',
@@ -107,7 +107,9 @@ export default {
   'バックアップを書き出したときの Akari のマスターパスワード': 'The Akari master password from when the backup was made',
   'ファイルはこの端末の中だけで読み取ります。どこにも送信しません。': 'The file is read only on this device. Nothing is sent anywhere.',
   '読み込んだアイテムは、いまの保管庫に追加されます。': 'Imported items are added to what is already in Akari.',
-  '読み込みが終わったら、書き出したファイルは削除してください。': 'When the import is done, delete the exported file.',
+  '添付も移行するには「添付ファイルを含める」をオンにして書き出した ZIP を選んでください。':
+    'To migrate attachments, turn on “Include attachments” when exporting and choose the resulting ZIP.',
+  '取り込み結果を確認してから、書き出したファイルを削除してください。': 'Check the imported data before deleting the export.',
   'ファイルが大きすぎます（{n} MB まで）': 'The file is too large (up to {n} MB)',
   'ファイルが大きすぎます': 'The file is too large',
   '空のファイルです': 'The file is empty',
@@ -151,7 +153,6 @@ export default {
   '{n} 件を解析': 'Parsed {n} items',
   '保管庫: {name}': 'Vault: {name}',
   '{n} 件を追加しました': 'Added {n} items',
-  '重複 {dup} · 無効 {bad} · {name} は削除してください': 'Duplicates {dup} · Invalid {bad} · Delete {name}',
   '取り込めませんでした（{why}）': "Could not import ({why})",
   '{n} 件を追加 · 重複 {dup} · 無効 {bad}': 'Added {n} · Duplicates {dup} · Invalid {bad}',
   'パスキー {n}': 'Passkeys {n}',
@@ -159,9 +160,15 @@ export default {
   '続けて読み込む': 'Import more',
   'バックアップのアイテムを、いまの保管庫に追加しました。バックアップのファイルは暗号化されたままです。':
     "The backup's items were added to what is already in Akari. The backup file stays encrypted.",
-  '書き出したファイル「{name}」は削除してください。': 'Delete the exported file "{name}".',
-  'パスワードが暗号化されずに残っています。ごみ箱に入れた場合は、ごみ箱も空にしてください。':
-    'It holds your passwords unencrypted. If you move it to the trash, empty the trash too.',
+  '添付ファイル {n} 件を追加': 'Added {n} attachment(s)',
+  '添付ファイル {n} 件は追加済み': '{n} attachment(s) already added',
+  '「{name}」の一部を取り込めませんでした。': 'Some data from “{name}” could not be imported.',
+  '取り込み結果を確認してから「{name}」を削除してください。': 'Check the imported data before deleting “{name}”.',
+  '取り込めなかったデータを確認するまで、元のファイルを安全な場所に保管してください。':
+    'Keep the original file in a safe place until you check what was skipped.',
+  '元のファイルには暗号化されていない添付ファイルが含まれる場合があります。': 'The export may contain unencrypted attachments.',
+  '元のファイルに暗号化されていないパスワードが残る場合があります。ごみ箱も空にしてください。':
+    'The export may contain unencrypted passwords. Empty the trash after deleting it.',
 
   '暗号化・Akari で読み込める': 'Encrypted · imports into Akari',
   'Chrome などで読み込める・平文': 'Imports into Chrome and others · unencrypted',
