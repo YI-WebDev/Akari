@@ -1,7 +1,7 @@
 import { send } from '../shared/api.js';
 import { MSG, ERR, DEFAULT_SETTINGS, DEFAULT_VAULTS, ATTACHMENT_LIMITS, VAULT_WRITES } from '../shared/messages.js';
 import { estimateStrength } from '../lib/strength.js';
-import { passwordHealth, ISSUES, ACTION_ISSUES } from '../lib/health.js';
+import { passwordHealth, isPasswordLogin, ISSUES, ACTION_ISSUES } from '../lib/health.js';
 import { typeOf, searchTextOf } from '../shared/item-types.js';
 import { t } from '../shared/i18n.js';
 import { groupIndex, normMap } from './views/format.js';
@@ -242,10 +242,13 @@ export function recomputeReuse() {
 
 export const healthReport = () => (health ??= passwordHealth(S.items, { strength: strengthOf }));
 export const issuesOf = (it) => healthReport().issues.get(it?.id) || [];
-export function healthCounts() {
+export function healthCounts(now = Date.now()) {
+  // A desktop window may stay open across an age threshold. Recheck once
+  // per report, using every vault for reuse but only this vault for counts.
+  health = passwordHealth(S.items, { now, strength: strengthOf });
   const out = { logins: 0, action: 0, ...Object.fromEntries(ISSUES.map((k) => [k, 0])) };
   for (const it of S.items) {
-    if (!inVault(it) || it.type !== 'login' || !it.password) continue;
+    if (!inVault(it) || !isPasswordLogin(it)) continue;
     out.logins++;
     const list = issuesOf(it);
     for (const k of list) out[k]++;
@@ -276,6 +279,7 @@ export function replaceItem(item) {
   if (i >= 0) S.items[i] = item;
   else S.items.unshift(item);
   recomputeReuse();
+  emit('itemReplaced');
 }
 
 export function removeItems(ids) {

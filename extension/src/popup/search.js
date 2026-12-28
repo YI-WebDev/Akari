@@ -1,4 +1,5 @@
 import { TYPE_IDS, typeLabel } from '../shared/item-types.js';
+import { hasStoredFactor, hasStoredPasskey, hasStoredTotp } from '../lib/health.js';
 import { normQuery } from './views/format.js';
 
 export const OPERATORS = Object.freeze({
@@ -60,9 +61,9 @@ export function compileQuery(raw, ctx) {
       }
       case 'has':
         fn = {
-          totp: (it) => !!it.totp?.secret,
-          passkey: (it) => !!it.passkeys?.length,
-          '2fa': (it) => !!it.totp?.secret || !!it.passkeys?.length,
+          totp: hasStoredTotp,
+          passkey: hasStoredPasskey,
+          '2fa': hasStoredFactor,
           url: (it) => !!it.url,
         }[op.value];
         break;

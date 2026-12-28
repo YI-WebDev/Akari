@@ -74,7 +74,7 @@ function renderVaultMenu() {
 function renderMainMenu() {
   const n = healthCounts().action;
   $('healthCount').textContent = String(n);
-  $('openHealth').setAttribute('aria-label', t('menu.health', { count: n }, 'パスワード診断（要対応 {count} 件）'));
+  $('openDashboard').setAttribute('aria-label', t('menu.dashboard', { count: n }, 'セキュリティダッシュボード（パスワード診断で要対応 {count} 件）'));
   const tn = S.trash.length;
   $('trashCount').textContent = String(tn);
   $('openTrash').setAttribute('aria-label', t('menu.trash', { count: tn }, 'ゴミ箱（{count} 件）'));

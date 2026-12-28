@@ -3,7 +3,7 @@ import { S, visibleItems, itemById, looseResults } from '../state.js';
 import { editorOpen, requestClose } from '../views/editor.js';
 import { closeGenerator, isGenOpen } from '../views/generator.js';
 import { escapeSettings, isSettingsOpen } from '../views/settings.js';
-import { closeHealth, isHealthOpen } from '../views/health.js';
+import { escapeHealth, isHealthOpen } from '../views/health.js';
 import { escapeTrash, isTrashOpen } from '../views/trash.js';
 import { runToastAction, toastHasAction } from '../views/toast.js';
 import { gateOpen } from '../views/lock.js';
@@ -21,14 +21,20 @@ export function onKey(e) {
   if (isComposing(e)) return;
   if (S.phase !== 'main' || gateOpen()) return;
   const ae = document.activeElement;
-  const typing = !!ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable);
+  const typing = ae instanceof HTMLElement && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable);
   const search = $('search');
   const withCommandKey = (key) => (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === key;
 
+  // Focus may have moved to a confirmation or generator button since the
+  // first press. A held key must not approve the next operation.
+  if (e.key === 'Enter' && e.repeat) {
+    if (!typing) e.preventDefault();
+    return;
+  }
   if (e.key === 'Escape') {
     if (isGenOpen()) { closeGenerator(); e.preventDefault(); return; }
     if (isSettingsOpen()) { escapeSettings(); e.preventDefault(); return; }
-    if (isHealthOpen()) { closeHealth(); e.preventDefault(); return; }
+    if (isHealthOpen()) { escapeHealth(); e.preventDefault(); return; }
     if (isTrashOpen()) { escapeTrash(); e.preventDefault(); return; }
     if (menuOpen()) {
       const which = openMenuKey();
@@ -57,7 +63,7 @@ export function onKey(e) {
   if (e.key === '/' && !typing) {
     e.preventDefault();
     search.focus();
-    search.select();
+    if (search instanceof HTMLInputElement) search.select();
     return;
   }
   if (editorOpen()) return;
@@ -89,19 +95,27 @@ export function onKey(e) {
     select(v[i].id, { scroll: true });
     return;
   }
-  if (e.key === 'Enter') {
-    if (typing && ae !== search) return;
-    if (ae && (ae.tagName === 'BUTTON' || ae.tagName === 'A')) return;
-    if (S.picking) return;
-    flushTyping();
-    if (!S.sel || !visibleItems().some((i) => i.id === S.sel)) return;
-    if (looseResults() && ae === search) return;
-    const target = primarySecret(itemById(S.sel));
-    if (!target) return;
-    e.preventDefault();
-    if (typing) ae.blur();
-    copyText(target.field, target.value, target.opts);
-  }
+  if (e.key === 'Enter' && !e.defaultPrevented) copySelected(e, ae, typing, search);
+}
+
+/**
+ * @param {KeyboardEvent} e
+ * @param {Element | null} ae
+ * @param {boolean} typing
+ * @param {HTMLElement} search
+ */
+function copySelected(e, ae, typing, search) {
+  if (typing && ae !== search) return;
+  if (ae && (ae.tagName === 'BUTTON' || ae.tagName === 'A')) return;
+  if (S.picking) return;
+  flushTyping();
+  if (!S.sel || !visibleItems().some((i) => i.id === S.sel)) return;
+  if (looseResults() && ae === search) return;
+  const target = primarySecret(itemById(S.sel));
+  if (!target) return;
+  e.preventDefault();
+  if (typing) search.blur();
+  copyText(target.field, target.value, target.opts);
 }
 
 function primarySecret(it) {

@@ -20,6 +20,7 @@ class El {
     this.childNodes = [];
     this.parentNode = null;
     this.attrs = new Map();
+    this.dataset = {};
     this.listeners = new Map();
     this.style = new Style();
     this.opacity = '1';
@@ -37,6 +38,7 @@ class El {
     };
   }
   get children() { return this.childNodes.filter((n) => n instanceof El); }
+  get childElementCount() { return this.children.length; }
   get parentElement() { return this.parentNode instanceof El && !this.parentNode.host ? this.parentNode : null; }
   get isConnected() {
     for (let n = this; n; n = n.parentNode || n.host) if (n === this.ownerDocument.documentElement) return true;
@@ -104,13 +106,20 @@ export function event(type, init = {}) {
 
 export const keydown = (key, init = {}) => event('keydown', { key, ...init });
 
-export function browser({ menuView = new URL('menu-view.js', CONTENT) } = {}) {
-  const env = { now: 1000, hit: null, observers: [] };
+export function createDocument() {
   const document = new El('#document', null);
   document.visibilityState = 'visible';
   document.createElement = (tag) => new El(tag, document);
+  document.createElementNS = (_, tag) => document.createElement(tag);
+  document.createTextNode = String;
   document.documentElement = new El('html', document);
   document.body = document.documentElement.appendChild(new El('body', document));
+  return document;
+}
+
+export function browser({ menuView = new URL('menu-view.js', CONTENT) } = {}) {
+  const env = { now: 1000, hit: null, observers: [] };
+  const document = createDocument();
   document.elementFromPoint = () => env.hit;
 
   class IntersectionObserver {

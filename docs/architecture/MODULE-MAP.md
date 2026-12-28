@@ -56,6 +56,7 @@
 - `state.js`: 状態とサービスワーカーとのやりとり。DOM と表示（toast）には触れない（`state-no-ui`）。
 - `controllers/`: キーボード、メニュー、選択、自動入力、クリップボード、画面遷移。
 - `views/`: 各画面（一覧、詳細、編集、設定、インポート、エクスポート、ゴミ箱 など）。
+- `views/health.js` がパスワード診断とダッシュボードの画面遷移を管理し、`views/dashboard.js` が改善の優先順、スコアの内訳、有効期限、書き出し記録を表示する。判定と採点は `lib/health.js`、選択中の保管庫の集計は `popup/state.js`、詳細画面と共通の期限判定は `views/format.js` が担当する。
 
 ## content/（Web ページに入る classic script）
 

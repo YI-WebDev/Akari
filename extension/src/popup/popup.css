@@ -153,7 +153,7 @@ svg { display: block; }
 
 .icon-btn {
   width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 6px; border: 1px solid var(--border);
-  background: transparent; color: var(--text-muted); cursor: pointer; transition: all .15s;
+  background: transparent; color: var(--text-muted); cursor: pointer; transition: border-color .15s, color .15s, background-color .15s;
 }
 .icon-btn:hover, .icon-btn[aria-expanded="true"] { border-color: var(--accent-line); color: var(--accent-strong); background: rgb(var(--accent-rgb) / .06); }
 .plus-btn {
@@ -566,7 +566,7 @@ svg { display: block; }
   transition: opacity .18s, transform .25s var(--spring-soft), visibility 0s .25s;
 }
 .menu.open { opacity: 1; transform: none; pointer-events: auto; visibility: visible; transition: opacity .18s, transform .25s var(--spring-soft), visibility 0s; }
-.menu-main { left: 10px; width: 230px; transform-origin: top left; }
+.menu-main { left: 10px; min-width: 280px; width: max-content; transform-origin: top left; }
 .menu-vault { left: 50px; width: 250px; transform-origin: top left; }
 .menu-types { padding: 8px 8px 6px; max-height: 420px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgb(var(--ink-rgb) / .16) transparent; }
 .menu-type { left: 8px; right: 8px; transform-origin: top left; }
@@ -644,6 +644,9 @@ svg { display: block; }
 .menu-item:hover, .menu-item:focus-visible { background: var(--hover-on-surface); }
 .app .menu-item:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
 .menu-item[aria-checked="true"] { background: rgb(var(--accent-rgb) / .1); }
+.menu-security { min-height: 48px; height: auto; padding-block: 6px; }
+.menu-security .v-count { flex: none; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.menu-hint { display: block; margin-top: 2px; font-size: 11px; color: var(--text-dim); }
 .menu-ico { flex: none; stroke: var(--accent-strong); }
 .menu-key { font-size: 11px; color: var(--text-soft); }
 .swatch { width: 8px; height: 8px; flex: none; border-radius: 2px; background: var(--sw); }
@@ -728,7 +731,7 @@ svg { display: block; }
 .health { top: 52px; padding-bottom: 12px; }
 .hs-tabs { flex: none; display: flex; gap: 4px; }
 .hs-tab {
-  flex: 1; min-width: 0; height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 5px;
+  flex: 1; min-width: max-content; height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 5px;
   border: 1px solid var(--border); background: transparent; color: var(--text-muted); font-size: 11.5px; cursor: pointer;
   transition: border-color .15s, background .15s, color .15s;
 }
@@ -1185,5 +1188,8 @@ svg { display: block; }
     animation-duration: .01ms !important; animation-iteration-count: 1 !important;
     transition-duration: .05s !important; transition-delay: 0s !important;
   }
+  /* Focus can move here as soon as the popup, menu or report opens. Even a short
+     transition on inherited visibility can leave the target hidden. */
+  .hdr, .hdr *, #mainMenu, #mainMenu *, #healthSheet, #healthSheet * { transition-property: none; }
   .app .spinner { animation-duration: 1.2s !important; animation-iteration-count: infinite !important; }
 }

@@ -1,4 +1,5 @@
 import { MSG } from '../../shared/messages.js';
+import { hasStoredTotp } from '../../lib/health.js';
 import {
   typeOf, typeLabel, fieldLabel, optionLabel, hasTemplate, isSecretKind, cardBrand, maskTail, extraKind,
 } from '../../shared/item-types.js';
@@ -9,13 +10,14 @@ import {
 } from '../state.js';
 import { h, clear, icon, copyGlyph, brLines } from './dom.js';
 import {
-  vaultColor, relTime, formatDate, safeHttpUrl, hueOf, formatIsoDate, daysUntil, digitsOnly, groupDigits,
+  vaultColor, relTime, formatDate, safeHttpUrl, hueOf, formatIsoDate, daysUntil, EXPIRY_WARNING_DAYS, digitsOnly, groupDigits,
 } from './format.js';
 import { scramble, cancelScramble, rise, wait, DIGITS } from './fx.js';
 import { totpView } from './totp-view.js';
 import { meterEl, setMeter } from './meter.js';
 import { tileEl } from './list.js';
 import { renderPicker } from './picker.js';
+import { healthReturnButton } from './health.js';
 import { toast, toastError } from './toast.js';
 import { extraDetailRows } from './extra-fields.js';
 import { attachmentsDetail } from './attachments.js';
@@ -40,7 +42,6 @@ export function stopDetail() {
 const MAX_MASK_LENGTH = 16;
 const FIXED_MULTILINE_MASK = '•'.repeat(MAX_MASK_LENGTH);
 const COPIED_FEEDBACK_MS = 1500;
-const EXPIRY_WARNING_DAYS = 60;
 
 const masked = (pw) => '•'.repeat(Math.min(pw.length, MAX_MASK_LENGTH));
 
@@ -104,7 +105,7 @@ function head(it) {
   const meta = [
     h('span', { class: 'd-vault', vars: { '--vc': vaultColor(v?.hue ?? 30) } }, `[${v?.name || '—'}]`),
     h('span', { class: 'd-type' }, typeLabel(it.type)),
-    login && it.totp?.secret ? badge('2FA', t('認証コード（2FA）あり')) : null,
+    login && hasStoredTotp(it) ? badge('2FA', t('認証コード（2FA）あり')) : null,
     login && it.passkeys?.length ? badge(t('パスキー {n}', { n: it.passkeys.length }), t('このサイトのパスキー')) : null,
   ];
   return h('div', { class: 'd-head', dataset: { f: '' } },
@@ -587,7 +588,19 @@ function emptyDetail() {
     h('div', { class: 'hint-line' }, t('detail.welcomeHint', null, 'カードや ID なども ＋ メニューから追加できます')));
 }
 
-export function renderDetail({ animate = false, reveal = false } = {}) {
+function loginFields(D, box, it, animate) {
+  if (it.pendingPassword?.password) D.append(pendingBox(it));
+  else if (isWeak(it)) D.append(weakBox(it));
+  box.append(userRow(it), passwordRow(it, animate));
+  if (it.totp?.secret) box.append(totpRow(it));
+  const sites = websitesRow(it);
+  if (sites) box.append(sites);
+  box.append(...extraRows(it, isUrlExtra));
+  if (it.note) box.append(noteRow(it.note));
+}
+
+/** @param {{animate?: boolean, reveal?: boolean, origin?: import('./health.js').HealthOrigin | null}} [options] */
+export function renderDetail({ animate = false, reveal = false, origin = view?.origin } = {}) {
   stopDetail();
   const D = document.getElementById('detail');
   clear(D);
@@ -604,18 +617,18 @@ export function renderDetail({ animate = false, reveal = false } = {}) {
     return;
   }
   D.classList.remove('is-empty');
-  view = { id: it.id, reveal, totp: null, els: {}, timers: [], shown: new Set(), scr: new Set(), stops: [] };
+  const route = origin?.id === it.id ? origin : null;
+  view = { id: it.id, origin: route, reveal, totp: null, els: {}, timers: [], shown: new Set(), scr: new Set(), stops: [] };
+  if (route) {
+    const back = healthReturnButton(route);
+    D.append(back);
+    // Saving or dismissing the editor removes its focused control.
+    if (document.activeElement === document.body) back.focus({ preventScroll: true });
+  }
   D.append(head(it));
   const box = h('div', { class: 'box', dataset: { f: '' } });
   if (it.type === 'login') {
-    if (it.pendingPassword?.password) D.append(pendingBox(it));
-    else if (isWeak(it)) D.append(weakBox(it));
-    box.append(userRow(it), passwordRow(it, animate));
-    if (it.totp?.secret) box.append(totpRow(it));
-    const sites = websitesRow(it);
-    if (sites) box.append(sites);
-    box.append(...extraRows(it, isUrlExtra));
-    if (it.note) box.append(noteRow(it.note));
+    loginFields(D, box, it, animate);
   } else if (hasTemplate(it.type)) {
     box.classList.add('tpl');
     if (it.type === 'card') {

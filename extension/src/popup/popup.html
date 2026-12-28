@@ -3,10 +3,12 @@
 <head>
 <meta charset="utf-8">
 <title>Akari</title>
+<link rel="icon" href="../assets/icons/icon-16.png">
 <script src="../shared/theme.js"></script>
 <link rel="stylesheet" href="../shared/tokens.css">
 <link rel="stylesheet" href="../assets/fonts/fonts.css">
 <link rel="stylesheet" href="popup.css">
+<link rel="stylesheet" href="dashboard.css">
 <link rel="stylesheet" href="extra-fields.css">
 <link rel="stylesheet" href="attachments.css">
 <script type="module" src="popup.js"></script>
@@ -68,11 +70,12 @@
   </div>
 
   <div id="mainMenu" class="menu menu-main" role="menu" aria-label="メニュー">
-    <button id="openHealth" class="menu-item" type="button" role="menuitem">
-      <svg class="menu-ico" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="M12 8v5M12 16h.01"/></svg>
-      <span class="grow">パスワード診断</span>
-      <span id="healthCount" class="v-count" title="対応が必要なログイン"></span>
+    <button id="openDashboard" class="menu-item menu-security" type="button" role="menuitem" aria-haspopup="dialog" aria-controls="healthSheet">
+      <svg class="menu-ico" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v10H3zM14 3h7v6h-7zM14 13h7v8h-7zM3 17h7v4H3z"/></svg>
+      <span class="grow">セキュリティダッシュボード<span class="menu-hint">スコア・有効期限・バックアップ</span></span>
+      <span class="v-count" title="対応が必要なログイン">要対応 <span id="healthCount"></span></span>
     </button>
+    <div class="menu-sep" role="separator"></div>
     <button id="openTrash" class="menu-item" type="button" role="menuitem">
       <svg class="menu-ico" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>
       <span class="grow">ゴミ箱</span>
@@ -305,13 +308,16 @@
 
   <section id="healthSheet" class="sheet health" role="dialog" aria-modal="true" aria-labelledby="hsTitle" aria-hidden="true">
     <div class="sheet-head">
-      <span id="hsTitle" class="sheet-title">パスワード診断</span>
+      <button id="hsBack" class="btn-mini hs-back" type="button" hidden aria-label="ダッシュボードに戻る" title="ダッシュボードに戻る"><svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>ダッシュボード</button>
+      <span id="hsTitle" class="sheet-title" tabindex="-1">パスワード診断</span>
       <span id="hsSub" class="sheet-sub"></span>
       <span class="grow"></span>
+      <button id="hsRefresh" class="icon-btn" type="button" aria-label="保管庫を再読み込み" title="保管庫を再読み込み"></button>
       <button class="icon-btn sheet-close" type="button" data-close title="閉じる (esc)" aria-label="閉じる"><svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
+    <div id="hsDashboard" hidden></div>
     <div id="hsTabs" class="hs-tabs" role="tablist" aria-label="問題の種類"></div>
-    <div class="hs-body">
+    <div id="hsBody" class="hs-body">
       <div id="hsList" class="hs-list" role="listbox" tabindex="0"></div>
       <div id="hsPane" class="hs-pane" aria-live="polite"></div>
     </div>

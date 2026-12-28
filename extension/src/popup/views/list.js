@@ -1,4 +1,5 @@
 import { typeOf, typeLabel, subtitleOf } from '../../shared/item-types.js';
+import { hasStoredTotp } from '../../lib/health.js';
 import { t } from '../../shared/i18n.js';
 import {
   S, emit, visibleItems, isWeak, itemById, normOf, searchQuery, searching, looseResults, inVault, setAutofillState, prunePicked,
@@ -46,7 +47,7 @@ function onRowClick(e, id) {
 
 function rowFlags(it) {
   const weak = isWeak(it);
-  const totp = it.type === 'login' && !!it.totp?.secret;
+  const totp = it.type === 'login' && hasStoredTotp(it);
   const tag = typeOf(it.type)?.tag || null;
   if (!weak && !totp && !tag) return null;
   return h('span', { class: 'row-flags' },

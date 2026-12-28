@@ -25,7 +25,9 @@ export function siteQueryOf(tab) {
   return host ? registrableDomain(host) || host.replace(/^www\./, '') : '';
 }
 
-export async function fetchAutofill(tabPromise) {
+let matchRequest = 0;
+
+async function fetchAutofill(tabPromise) {
   const tab = await tabPromise;
   if (!tab?.id || !isWebTab(tab)) return null;
   try {
@@ -38,13 +40,17 @@ export async function fetchAutofill(tabPromise) {
   }
 }
 
-export async function refreshAutofill() {
+export async function refreshAutofill(tab = activeTab(), { initial = false } = {}) {
   const token = liveToken();
-  const res = await fetchAutofill(activeTab());
+  const request = ++matchRequest;
+  const res = await fetchAutofill(tab);
   const fillInProgressOrDone = S.af && S.af.state !== 'idle';
-  if (!live(token) || fillInProgressOrDone) return;
+  // The initial lookup can finish after the popup opens and after later
+  // refreshes. Only the latest lookup in the same session can update it.
+  if (request !== matchRequest || token !== S.epoch || fillInProgressOrDone) return;
+  if (!initial && !live(token)) return;
   setAutofill(res);
-  renderList();
+  if (live(token) && (!initial || res)) renderList();
 }
 
 export async function doAutofill() {

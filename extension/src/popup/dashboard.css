@@ -1,0 +1,89 @@
+.health { container: health / size; }
+.health .sheet-title { flex: none; }
+/* Controls must accept keyboard focus on the first frame of the sheet. */
+.health .btn-mini { transition-property: background-color, color, border-color; }
+.hs-back { display: inline-flex; align-items: center; gap: 4px; padding-left: 6px; transition-property: border-color, color; }
+.hs-back svg { color: var(--accent-strong); }
+.hs-list:has(.hs-empty) { grid-column: 1 / -1; display: grid; place-items: center; }
+.hs-pane:empty { display: none; }
+#hsReturn { align-self: flex-start; }
+#hsReturn span { padding-left: 8px; margin-left: 4px; border-left: 1px solid var(--border-strong); color: var(--text-dim); }
+#hsRefresh { width: 26px; height: 26px; }
+#hsRefresh[aria-busy] { color: var(--accent-ink); cursor: progress; }
+#hsRefresh[aria-busy] svg { animation: akt-spin .8s linear infinite; }
+#hsDashboard {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto;
+  padding: 2px; gap: 12px; font-size: 12.5px; font-variant-numeric: tabular-nums;
+}
+#hsDashboard h2, #hsDashboard p { margin: 0; }
+#hsDashboard h2 { font-size: 14px; line-height: 1.4; font-weight: 700; }
+#hsDashboard button:not(.btn-mini) {
+  display: flex; align-items: center; gap: 9px; min-width: 0; padding: 0 8px;
+  border: 0; border-radius: 5px; background: transparent; text-align: left; cursor: pointer;
+}
+#hsDashboard button:not(.btn-mini):enabled:hover { background: var(--hover-on-surface); }
+#hsDashboard button:disabled { color: var(--text-dim); cursor: default; }
+#hsDashboard button:focus-visible { outline-offset: -1px; }
+#hsDashboard button:not(.btn-mini) > svg:last-child { flex: none; color: var(--text-soft); }
+#hsDashboard button:disabled > svg:last-child { visibility: hidden; }
+#hsDashboard button:enabled:hover > svg:last-child { color: var(--accent); }
+.sd-summary, .sd-shortcuts {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr); column-gap: 14px;
+}
+.sd-summary { flex: 1; min-height: 282px; }
+.sd-breakdown, .sd-priorities { min-width: 0; display: flex; flex-direction: column; }
+.sd-breakdown { padding-right: 12px; border-right: 1px solid var(--rule); }
+.sd-score { display: flex; gap: 14px; align-items: center; min-height: 106px; padding: 2px 4px 10px; }
+.sd-dial {
+  flex: none; position: relative; display: grid; place-content: center; text-align: center;
+  width: 86px; height: 86px; line-height: 1.15; color: var(--text-dim); font-size: 11.5px;
+}
+.sd-dial strong { color: var(--text); font-size: 26px; }
+.sd-dial svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sd-dial circle { stroke: var(--border-strong); stroke-width: 5; stroke-linecap: butt; }
+.sd-dial .sd-arc { stroke: var(--accent); }
+.sd-dial.complete .sd-arc { stroke: var(--success); }
+.sd-ratio { color: var(--accent-ink); font-weight: 600; margin: 3px 0; }
+.sd-note { color: var(--text-dim); line-height: 1.5; font-size: 11.5px; }
+.sd-issue { flex: 1; min-height: 36px; }
+.sd-issue:not([data-issue="no2fa"]) .sd-name { flex: 0 0 8.7em; }
+.sd-issue:not([data-issue="no2fa"]):lang(en) .sd-name { flex-basis: 10em; }
+.sd-track { flex: 1; height: 5px; background: var(--surface-soft); border-radius: 2px; overflow: hidden; }
+.sd-track > span { display: block; height: 100%; background: var(--issue-c); }
+.sd-issue strong { min-width: max(2ch, var(--count-width)); text-align: right; }
+.sd-issue:enabled strong { color: var(--issue-c); }
+.sd-issue[data-issue="no2fa"] { margin-top: 6px; position: relative; font-size: 11.5px; }
+.sd-issue[data-issue="no2fa"]::before { content: ""; position: absolute; top: -3px; inset-inline: 5px; border-top: 1px solid var(--rule); }
+.sd-advice { margin-left: auto; color: var(--text-dim); font-size: 11px; }
+.sd-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 6px 8px; }
+.sd-heading .btn-mini { display: inline-flex; align-items: center; gap: 4px; }
+#hsDashboard .sd-heading .btn-mini:focus-visible { outline-offset: 2px; }
+.sd-login { flex: 1; min-height: 50px; max-height: 76px; }
+.sd-login .tile, .sd-expiry-row .tile { width: 32px; height: 32px; }
+.sd-title { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); font-size: 13px; font-weight: 600; }
+.sd-identity { display: flex; align-items: baseline; gap: 8px; }
+.sd-account { flex: none; max-width: 58%; font-size: 11.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sd-reasons { display: block; font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+#hsDashboard .sd-priorities .sd-note { margin-top: auto; padding: 9px 6px; }
+.sd-clear { flex: 1; display: grid; place-content: center; justify-items: center; gap: 10px; color: var(--text-muted); text-align: center; }
+.sd-clear.complete svg { color: var(--success); }
+.sd-shortcuts { flex: none; border-top: 1px solid var(--rule); padding-top: 9px; }
+.sd-shortcuts button { min-height: 54px; font-size: 11.5px; color: var(--text-dim); }
+.sd-shortcuts button > svg:first-child { flex: none; color: var(--text-muted); }
+.sd-shortcuts strong { display: block; font-weight: 500; color: var(--text); font-size: 12px; margin-top: 2px; }
+.sd-link { color: var(--accent-ink); }
+.sd-expiry-row { flex: none; min-height: 48px; color: var(--text-muted); }
+.sd-expiry-row strong, .sd-date { min-width: 11ch; text-align: right; }
+.sd-expiry-row strong { color: var(--fav); }
+#hsDashboard .sd-warn { color: var(--danger); }
+@container health (min-width: 760px) and (min-height: 440px) {
+  #hsDashboard { gap: 18px; font-size: 14px; padding: 6px 12px; }
+  .sd-summary, .sd-shortcuts { column-gap: 24px; }
+  .sd-breakdown { padding-right: 22px; }
+  .sd-score { gap: 20px; min-height: 135px; }
+  .sd-dial { width: 106px; height: 106px; }
+  .sd-dial strong { font-size: 32px; }
+  .sd-login { max-height: 112px; }
+  .sd-note, .sd-issue[data-issue="no2fa"], .sd-reasons, .sd-shortcuts button { font-size: 13px; }
+  .sd-title, .sd-shortcuts strong { font-size: 14px; }
+}
