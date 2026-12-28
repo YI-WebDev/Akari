@@ -303,7 +303,7 @@ function custom(entries) {
 }
 
 function protonFiles(files, names) {
-  return Array.isArray(names) ? names.map((name) => files.claim(name)) : [];
+  return Array.isArray(names) ? Array.from(new Set(names), (name) => files.claim(name)) : [];
 }
 
 function fromJson(run, json, files) {

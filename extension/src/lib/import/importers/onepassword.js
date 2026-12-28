@@ -186,7 +186,17 @@ function puxDocuments(details) {
     if (field?.value?.file) documents.push(field.value.file);
   }
   if (details.documentAttributes) documents.push(details.documentAttributes);
-  return documents;
+  // The same document may occur in both a section and documentAttributes.
+  // Leave conflicting size declarations for the archive's ownership check.
+  const seen = new Set();
+  return documents.filter((doc) => {
+    const { documentId, fileName, decryptedSize } = doc;
+    if (!puxFilePath(doc) || (decryptedSize != null && !Number.isSafeInteger(decryptedSize))) return true;
+    const ref = JSON.stringify({ documentId, fileName, decryptedSize });
+    if (seen.has(ref)) return false;
+    seen.add(ref);
+    return true;
+  });
 }
 
 function puxFieldEntries(f, splitAddress) {
