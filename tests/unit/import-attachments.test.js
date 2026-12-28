@@ -355,6 +355,22 @@ test('Enpass and KeePass list trashed attachments without decoding them or readi
   }
 });
 
+test('empty imports distinguish trash-only attachments from a missing file on a live item', async (t) => {
+  const decode = t.mock.method(globalThis, 'atob', () => { throw new Error('trashed data must not be decoded'); });
+  const enpass = JSON.stringify({ items: [{ trashed: 1, title: 'Old', attachments: [{ name: 'old.pdf', data }] }] });
+  const xml = '<KeePassFile><Root><Group><Name>Trash</Name><Entry><Binary><Key>old.pdf</Key>' +
+    '<Value>' + data + '</Value></Binary></Entry></Group></Root></KeePassFile>';
+  const old = { ...note('Old', ['old.pdf']), state: 2 };
+  const files = { 'Proton Pass/files/old.pdf': payload };
+  const excluded = { code: 'EMPTY', message: /ゴミ箱.*削除済み.*対象外/ };
+  await assert.rejects(parse('enpass', utf8(enpass), 'demo.json'), excluded);
+  await assert.rejects(parse('keepass', utf8(xml), 'demo.xml'), excluded);
+  await assert.rejects(parse('protonpass', archive([old], files)), excluded);
+  assert.equal(decode.mock.callCount(), 0);
+  const mixed = archive([old, note('Live', ['missing.pdf'])], files);
+  await assert.rejects(parse('protonpass', mixed), { code: 'EMPTY', message: /添付ファイル.*書き出し/ });
+});
+
 test('Enpass takes inline bytes and MIME only, and reports malformed data and size mismatches', async () => {
   const items = [{ title: 'Enpass', category: 'note', attachments: [
     { name: 'doc.txt', kind: 'text/plain', data, size: payload.length },

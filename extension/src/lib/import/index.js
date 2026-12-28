@@ -70,6 +70,9 @@ function emptyImportError(summary, source) {
     const error = new ImportError('EMPTY', t('添付ファイルを読み込めません。元の ZIP を展開せずに選んでください。'));
     return Object.assign(error, { zipSource: source });
   }
+  if (summary.skippedFiles?.length && summary.skippedFiles.every((file) => file.reason === 'trashed')) {
+    return new ImportError('EMPTY', t('ゴミ箱または削除済みのアイテムは取り込み対象外です'));
+  }
   return new ImportError('EMPTY', summary.skippedAttachments
     ? t('添付ファイルを読み込めませんでした。元のアプリで添付ファイルを含めて書き出し、ファイルのサイズと形式を確認してください。')
     : t('読み込めるアイテムが見つかりませんでした'));
