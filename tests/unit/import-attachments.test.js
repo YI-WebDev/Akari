@@ -81,6 +81,50 @@ test('conflicting ZIP manifests fail regardless of directory order, including JS
   await assert.rejects(parse('1password', mixed), { code: 'INVALID_FORMAT', message: /複数/ });
 });
 
+test('Proton counts each exact file reference once per item before checking its attachment limit', async () => {
+  const names = Array.from({ length: ATTACHMENT_LIMITS.perItem }, (_, i) => 'File-' + i);
+  const refs = [names[0], ...names, names[0], names[1]];
+  const files = Object.fromEntries(names.map((name) => ['Proton Pass/files/' + name, name]));
+  const parsed = await parse('protonpass', archive([note('Files only', refs)], files));
+  assert.deepEqual(parsed.items[0].importFiles.map((f) => [f.name, f.data]), names.map((name) => [name, btoa(name)]));
+  assert.equal(parsed.skippedAttachments, undefined);
+  assert.deepEqual(parsed.warnings, []);
+});
+
+test('1PUX merges repeated document and field references on one item, preserving distinct file IDs', async () => {
+  const doc = { documentId: 'first', fileName: '資料.bin', decryptedSize: payload.length };
+  const second = { ...doc, documentId: 'second' };
+  const fields = [doc, second, { ...doc }].map((file) => ({ value: { file } }));
+  const items = [{ categoryUuid: '006', overview: { title: 'Document' }, details: {
+    sections: [{ fields }], documentAttributes: { fileName: doc.fileName, decryptedSize: doc.decryptedSize, documentId: doc.documentId },
+  } }];
+  const zip = makeZip({ 'export.data': JSON.stringify({ accounts: [{ vaults: [{ items }] }] }),
+    'files/first__資料.bin': payload, 'files/second__資料.bin': 'second' });
+  const parsed = await parse('1password', zip, 'document.1pux');
+  assert.deepEqual(parsed.items[0].importFiles, [file(doc.fileName), file(doc.fileName, btoa('second'))]);
+  assert.equal(parsed.skippedAttachments, undefined);
+});
+
+test('a repeated reference cannot hide a conflicting size, a second owner or a trashed owner', async () => {
+  const doc = { documentId: 'doc', fileName: 'shared', decryptedSize: payload.length };
+  for (const size of [undefined, payload.length + 1]) {
+    const fields = [doc, { ...doc, decryptedSize: size }].map((file) => ({ value: { file } }));
+    const items = [{ categoryUuid: '006', overview: { title: 'Conflict' }, details: { sections: [{ fields }] } }];
+    const zip = makeZip({ 'export.data': JSON.stringify({ accounts: [{ vaults: [{ items }] }] }), 'files/doc__shared': payload });
+    const parsed = await parse('1password', zip, 'conflict.1pux');
+    assert.equal(parsed.items[0].importFiles, undefined);
+    assert.equal(parsed.skippedAttachments, 2);
+  }
+  for (const state of [1, 2]) {
+    const rows = [note('One', ['x', 'x'], 'dummy'), { ...note('Two', ['x'], 'dummy'), state }];
+    for (const items of [rows, [...rows].reverse()]) {
+      const parsed = await parse('protonpass', archive(items, { 'Proton Pass/files/x': payload }));
+      assert.ok(parsed.items.every((it) => !it.importFiles));
+      assert.equal(parsed.skippedAttachments, state === 1 ? 2 : 1);
+    }
+  }
+});
+
 test('multiple owners in a Proton or 1PUX archive never get an ambiguous file, in either order', async () => {
   for (const order of [['Alpha', 'Beta'], ['Beta', 'Alpha']]) {
     const rows = order.map((name) => note(name, ['shared', name], 'dummy'));

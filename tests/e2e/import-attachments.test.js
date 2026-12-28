@@ -116,6 +116,24 @@ async function dropZip(page, bytes) {
   }, [...bytes]);
 }
 
+test('repeated references in a single note show one attachment and save the original bytes once', async (t) => {
+  const { page, send } = await popup(t);
+  const items = [{ files: ['sample.bin', 'sample.bin'], data: { type: 'note', metadata: { name: 'File only' } } }];
+  const zip = makeZip({ 'data.json': JSON.stringify({ vaults: { example: { items } } }), 'files/sample.bin': payload });
+  await dropZip(page, zip);
+  await review(page);
+  assert.equal(await page.locator('#importPage .io-warns').count(), 0);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#importPage .io-result');
+  const result = await page.textContent('#importPage .io-result');
+  assert.match(result, /添付ファイル 1 件を追加/);
+  assert.doesNotMatch(result, /読み込みませんでした|追加済み/);
+  const [item] = (await send('vault/getAll')).data.items;
+  assert.equal(item.attachments.length, 1);
+  const read = await send('vault/getAttachment', { itemId: item.id, attachmentId: item.attachments[0].id });
+  assert.equal(read.data.data, payload.toString('base64'));
+});
+
 test('a conflicting ZIP dropped on source selection explains the conflict without saving anything', async (t) => {
   const { page, send } = await popup(t);
   await dropZip(page, makeZip({ 'data.json': '{}', 'data.pgp': 'dummy' }));
