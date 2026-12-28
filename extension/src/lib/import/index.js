@@ -56,6 +56,28 @@ async function unwrapPgp(file, password) {
 
 export const MAX_FILE_BYTES = 64 * 2 ** 20;
 
+function attachmentSummary(out, source) {
+  if (!out.skippedAttachments) return {};
+  return {
+    skippedAttachments: out.skippedAttachments,
+    skippedFiles: out.skippedFiles,
+    ...(source === 'protonpass' && out.skippedFiles.some((file) => file.reason === 'noArchive') && { needsOriginalZip: true }),
+  };
+}
+
+function emptyImportError(summary, source) {
+  if (summary.needsOriginalZip) {
+    const error = new ImportError('EMPTY', t('添付ファイルを読み込めません。元の ZIP を展開せずに選んでください。'));
+    return Object.assign(error, { zipSource: source });
+  }
+  if (summary.skippedFiles?.length && summary.skippedFiles.every((file) => file.reason === 'trashed')) {
+    return new ImportError('EMPTY', t('ゴミ箱または削除済みのアイテムは取り込み対象外です'));
+  }
+  return new ImportError('EMPTY', summary.skippedAttachments
+    ? t('添付ファイルを読み込めませんでした。元のアプリで添付ファイルを含めて書き出し、ファイルのサイズと形式を確認してください。')
+    : t('読み込めるアイテムが見つかりませんでした'));
+}
+
 export async function parseImport({ source, file, password }) {
   const meta = SOURCES.find((s) => s.id === source);
   if (!meta) throw new ImportError('UNSUPPORTED', t('未対応の読み込み元です: {source}', { source }));
@@ -72,9 +94,7 @@ export async function parseImport({ source, file, password }) {
   const out = await parse(opened, { password, source: id });
   const items = out.items.map(makeImported).filter(Boolean);
   const skipped = (out.skipped || 0) + (out.items.length - items.length);
-  if (!items.length) throw new ImportError('EMPTY', out.skippedAttachments
-    ? t('添付ファイルを読み込めませんでした。元のアプリで添付ファイルを含めて書き出し、ファイルのサイズと形式を確認してください。')
-    : t('読み込めるアイテムが見つかりませんでした'));
-  return { source: id, items, skipped, warnings: out.warnings || [],
-    ...(out.skippedAttachments && { skippedAttachments: out.skippedAttachments }) };
+  const summary = attachmentSummary(out, id);
+  if (!items.length) throw emptyImportError(summary, id);
+  return { source: id, items, skipped, warnings: out.warnings || [], ...summary };
 }

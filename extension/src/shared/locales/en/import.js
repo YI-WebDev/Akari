@@ -92,6 +92,7 @@ export default {
   '{kind} {n} 件をセキュアノートとして読み込みました': 'Imported as secure notes: {kind} ({n})',
   '種類の分からないアイテム {n} 件をセキュアノートとして読み込みました': 'Imported as secure notes: items of unknown type ({n})',
   '添付ファイル {n} 件は読み込まれません': '{n} attachment(s) will be skipped',
+  '添付ファイルを読み込めません。元の ZIP を展開せずに選んでください。': 'Could not load the attachments. Choose the original ZIP without extracting it.',
   '読み取れない TOTP 設定 {n} 件はカスタムフィールドに残しました': 'Unreadable TOTP settings kept as extra fields ({n})',
   'パスキー {n} 件は Akari が対応していない形式（P-256 以外など）のため読み込めませんでした':
     'Passkeys not imported: format not supported by Akari, such as non-P-256 keys ({n})',

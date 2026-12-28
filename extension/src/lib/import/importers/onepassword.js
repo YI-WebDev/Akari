@@ -235,7 +235,7 @@ function from1puxItem(run, item) {
   const d = item.details || {};
   const documents = puxDocuments(d);
   if (item.trashed === true || item.state === 'trashed' || item.state === 'deleted') {
-    for (const doc of documents) run.archive.exclude(puxFilePath(doc));
+    for (const doc of documents) run.archive.exclude(puxFilePath(doc), { title: item.overview?.title, name: doc.fileName });
     run.skipped++;
     return;
   }

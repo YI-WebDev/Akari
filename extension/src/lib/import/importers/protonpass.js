@@ -306,6 +306,12 @@ function protonFiles(files, names) {
   return Array.isArray(names) ? Array.from(new Set(names), (name) => files.claim(name)) : [];
 }
 
+function excludeProtonFiles(files, item) {
+  if (!Array.isArray(item?.files)) return;
+  const reason = item.state === TRASHED_STATE ? 'trashed' : 'excludedItem';
+  for (const name of new Set(item.files)) files.exclude(name, { title: item.data?.metadata?.name, reason });
+}
+
 function fromJson(run, json, files) {
   if (json?.encrypted === true) {
     throw new ImportError('UNSUPPORTED', t('暗号化された Proton Pass の書き出しは、PGP 暗号化（.pgp）か暗号化なしで書き出したファイルを選んでください'));
@@ -316,7 +322,7 @@ function fromJson(run, json, files) {
   for (const vault of Object.values(json.vaults)) {
     for (const it of Array.isArray(vault?.items) ? vault.items : []) {
       if (!it?.data || it.state === TRASHED_STATE) {
-        if (Array.isArray(it?.files)) it.files.forEach(files.exclude);
+        excludeProtonFiles(files, it);
         run.skipped++;
         continue;
       }

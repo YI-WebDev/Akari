@@ -60,6 +60,11 @@ function enpassFiles(list) {
   return list.map((a) => encodedFile(a?.name, a?.data, { mime: a?.kind, size: a?.size }));
 }
 
+function skipTrashedFiles(item, attachments) {
+  if (!Array.isArray(item?.attachments)) return;
+  for (const file of item.attachments) attachments.skip(file?.name, item.title, 'trashed');
+}
+
 export async function parse(file) {
   const json = parseJson(bytesToText(file.bytes), 'Enpass');
   if (!json || typeof json !== 'object' || !Array.isArray(json.items)) {
@@ -71,12 +76,16 @@ export async function parse(file) {
   let skipped = 0, badTotp = 0;
 
   for (const it of json.items) {
-    if (!it || typeof it !== 'object' || flag(it.trashed)) { skipped++; continue; }
+    if (!it || typeof it !== 'object' || flag(it.trashed)) {
+      skipTrashedFiles(it, attachments);
+      skipped++;
+      continue;
+    }
     const fields = (Array.isArray(it.fields) ? it.fields : [])
       .filter((f) => f && !flag(f.deleted) && f.type !== 'section' && str(f.value));
     const base = {
       title: it.title,
-      ...await attachments.forItem(enpassFiles(it.attachments)),
+      ...await attachments.forItem(enpassFiles(it.attachments), it.title),
       fav: flag(it.favorite),
       createdAt: toMs(it.createdAt ?? it.created_at),
       updatedAt: toMs(it.updated_at ?? it.updatedAt),

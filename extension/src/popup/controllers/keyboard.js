@@ -25,10 +25,10 @@ export function onKey(e) {
   const search = $('search');
   const withCommandKey = (key) => (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === key;
 
-  // Focus may have moved to a confirmation or generator button since the
-  // first press. A held key must not approve the next operation.
+  // Focus can move to a button or an editor input that implicitly submits
+  // the form. Keep repeated newlines in multiline fields.
   if (e.key === 'Enter' && e.repeat) {
-    if (!typing) e.preventDefault();
+    if (!typing || ae?.matches('#editor input')) e.preventDefault();
     return;
   }
   if (e.key === 'Escape') {

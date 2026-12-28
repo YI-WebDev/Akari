@@ -1,4 +1,4 @@
-import { ImportError } from './model.js';
+import { FileSizeLimitError, ImportError } from './model.js';
 import { t } from '../../shared/i18n.js';
 
 const END_OF_CENTRAL_DIRECTORY_SIGNATURE = 0x06054b50;
@@ -41,6 +41,8 @@ export async function inflate(bytes, limit, format = 'deflate-raw', budget = nul
     if (budget) budget.remaining -= r.value.length;
     if (n > limit || budget?.remaining < 0) {
       await reader.cancel().catch(() => { /* the size error below takes precedence */ });
+      // The gzip limit caps a KeePass attachment. A ZIP entry's limit is its declared size.
+      if (format === 'gzip' && n > limit) throw new FileSizeLimitError();
       throw new ImportError('INVALID_FORMAT', t('ZIP の展開に失敗しました（サイズが一致しません）'));
     }
     chunks.push(r.value);

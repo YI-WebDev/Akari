@@ -57,6 +57,7 @@
 - `state.js`: 状態とサービスワーカーとのやりとり。DOM と表示（toast）には触れない（`state-no-ui`）。
 - `controllers/`: キーボード、メニュー、選択、自動入力、クリップボード、画面遷移。
 - `views/`: 各画面（一覧、詳細、編集、設定、インポート、エクスポート、ゴミ箱 など）。
+- `views/import.js` が読み込み元の選択、ZIP の自動判定、確認と保存を管理する。`views/import-skipped.js` は `lib/import/attachments.js` が集めた対象外の添付の情報を確認画面だけに表示する。除外理由と一覧は保存メッセージに含めない。
 - `views/health.js` がパスワード診断とダッシュボードの画面遷移を管理し、`views/dashboard.js` が改善の優先順、スコアの内訳、有効期限、書き出し記録を表示する。判定と採点は `lib/health.js`、選択中の保管庫の集計は `popup/state.js`、詳細画面と共通の期限判定は `views/format.js` が担当する。
 
 ## content/（Web ページに入る classic script）
