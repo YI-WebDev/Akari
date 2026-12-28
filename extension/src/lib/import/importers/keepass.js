@@ -3,6 +3,8 @@ import { t } from '../../../shared/i18n.js';
 import { L, looksSecret } from './_fields.js';
 import { normalizeSecret, isValidSecret, base32Encode } from '../../totp.js';
 import { fromB64 } from '../../../shared/bytes.js';
+import { encodedFile, ImportAttachments } from '../attachments.js';
+import { MAX_TOTAL_BYTES } from '../zip.js';
 
 const ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
 
@@ -213,6 +215,24 @@ function findTotp(strings, label) {
 const OTP_SETTING_KEYS = ['otp', 'TimeOtp-Secret-Base32', 'TimeOtp-Secret', 'TimeOtp-Secret-Hex', 'TimeOtp-Secret-Base64', 'TOTP Seed'];
 const STANDARD = new Set(['Title', 'UserName', 'Password', 'URL', 'Notes']);
 
+function binaryReader(meta) {
+  const pool = new Map();
+  const budget = { remaining: MAX_TOTAL_BYTES };
+  for (const binary of kids(kid(meta, 'Binaries'), 'Binary')) {
+    const id = binary.attrs.ID;
+    if (id) pool.set(id, pool.has(id) ? null : binary);
+  }
+  const protectedValue = (node) => /^true$/i.test(node.attrs.Protected);
+  return (binary) => {
+    const value = kid(binary, 'Value');
+    if (!value || protectedValue(value)) return null;
+    const source = value.attrs.Ref === undefined ? value : pool.get(value.attrs.Ref);
+    if (!source || protectedValue(source)) return null;
+    const file = encodedFile(textOf(binary, 'Key'), source.text, { gzip: /^true$/i.test(source.attrs.Compressed), budget });
+    return source === value ? file : { ...file, shared: source };
+  };
+}
+
 export async function parse(file) {
   if (file.bytes.length > MAX_XML_CHARS) throw tooLarge();
   const text = bytesToText(file.bytes);
@@ -231,10 +251,12 @@ export async function parse(file) {
     : /^(Recycle Bin|ごみ箱|Trash)$/i.test(textOf(g, 'Name').trim()));
 
   const items = [];
-  let skipped = 0, attachments = 0, badTotp = 0;
+  const attachments = new ImportAttachments();
+  const readBinary = binaryReader(meta);
+  let skipped = 0, badTotp = 0;
   const countEntries = (g) => kids(g, 'Entry').length + kids(g, 'Group').reduce((s, c) => s + countEntries(c), 0);
 
-  const toItem = (entry) => {
+  const toItem = async (entry) => {
     const strings = new Map();
     const hidden = new Set();
     for (const s of kids(entry, 'String')) {
@@ -247,7 +269,6 @@ export async function parse(file) {
       strings.set(key, val.text);
       if (/^true$/i.test(val.attrs.ProtectInMemory || '')) hidden.add(key);
     }
-    attachments += kids(entry, 'Binary').length;
     const username = (strings.get('UserName') || '').trim();
     const title = (strings.get('Title') || '').trim();
     const { totp, used } = findTotp(strings, username || title);
@@ -266,6 +287,7 @@ export async function parse(file) {
     const times = kid(entry, 'Times');
     const item = {
       type: 'note',
+      ...await attachments.forItem(kids(entry, 'Binary').map(readBinary)),
       title,
       note: strings.get('Notes') || '',
       extra,
@@ -276,15 +298,14 @@ export async function parse(file) {
     return username || password || url || totp ? { ...item, type: 'login', url, username, password, totp } : item;
   };
 
-  const walk = (group) => {
+  const walk = async (group) => {
     if (isRecycleBin(group)) { skipped += countEntries(group); return; }
-    for (const e of kids(group, 'Entry')) items.push(toItem(e));
-    for (const g of kids(group, 'Group')) walk(g);
+    for (const e of kids(group, 'Entry')) items.push(await toItem(e));
+    for (const g of kids(group, 'Group')) await walk(g);
   };
-  for (const g of kids(root, 'Group')) walk(g);
+  for (const g of kids(root, 'Group')) await walk(g);
 
   const warnings = [];
-  if (attachments) warnings.push(t('添付ファイル {n} 件は読み込まれません', { n: attachments }));
   if (badTotp) warnings.push(t('読み取れない TOTP 設定 {n} 件はカスタムフィールドに残しました', { n: badTotp }));
-  return { items, skipped, warnings };
+  return attachments.finish({ items, skipped, warnings });
 }

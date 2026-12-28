@@ -9,7 +9,7 @@ import { toB64, fromB64 } from '../shared/bytes.js';
 import { PBKDF2_ITERATIONS, importDek, exportDek } from '../lib/crypto.js';
 import {
   createVault, openVaultRecord, readVaultData, sealData, exportBackup, importBackup, mergeData,
-  makeItem as makeItemAt, sanitizeItem, defaultData, addImportedItems, MAX_IMPORT_ITEMS, pruneTrash,
+  makeItem as makeItemAt, sanitizeItem, defaultData, pruneTrash,
   isAttachmentId, attachmentStorageKey, pickBox, decryptAttachment, attachmentsIn, attachmentIdsIn,
   attachmentBytesIn, MAX_BACKUP_CHARS, SETTING_RULES, cleanSettings, backupVersionFor, NO_PASSWORD,
   isPasswordless as isOpenRecord, createPasswordlessVault,
@@ -766,10 +766,11 @@ export function createVaultService({
     });
   }
 
-  const { getAll, saveItem, deleteItem, deleteItems, restoreFromTrash, purgeFromTrash, pendingPassword, deletePasskey, linkApp, unlinkApp, addVault, setDefaultEmail, updateVault, deleteVault, addAttachment, getAttachment } = createItemOperations({
+  const { getAll, saveItem, deleteItem, deleteItems, restoreFromTrash, purgeFromTrash, pendingPassword, deletePasskey, linkApp, unlinkApp, addVault, setDefaultEmail, updateVault, deleteVault, addAttachment, getAttachment, importItems } = createItemOperations({
     unlocked: async () => {
+      const generation = lockGeneration;
       const c = await ensureUnlocked();
-      return { data: c.data, passwordless: c.passwordless === true };
+      return { data: c.data, passwordless: c.passwordless === true, checkActive: () => checkLock(generation) };
     },
     mutateData, now, local, removeQuietly,
   });
@@ -859,14 +860,6 @@ export function createVaultService({
       await removeQuietly(written);
       throw e;
     }
-  }
-
-  async function importItems(items, vaultId) {
-    await ensureUnlocked();
-    if (!Array.isArray(items)) throw fail(ERR.INVALID, 'items must be an array');
-    if (items.length > MAX_IMPORT_ITEMS) throw fail(ERR.INVALID, `Too many items (max ${MAX_IMPORT_ITEMS})`);
-    if (typeof vaultId !== 'string' || !vaultId) throw fail(ERR.INVALID, 'vault required');
-    return mutateData((draft) => addImportedItems(draft, items, vaultId, now()));
   }
 
   async function exportPlain(format, masterPassword) {

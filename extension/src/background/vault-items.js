@@ -2,7 +2,7 @@ import { AkariError } from '../shared/errors.js';
 import { ERR, ATTACHMENT_LIMITS } from '../shared/messages.js';
 import { toB64, fromB64 } from '../shared/bytes.js';
 import {
-  makeItem as makeItemAt, validateItem, sanitizeItem, stripLegacyLoginKeys, MAX_IMPORT_ITEMS, createVaultIn,
+  makeItem as makeItemAt, validateItem, sanitizeItem, stripLegacyLoginKeys, MAX_IMPORT_ITEMS, addImportedItems, createVaultIn,
   updateVaultIn, deleteVaultIn, setLoginPassword, setPendingPassword, pruneTrash, trashItems, restoreItems,
   purgeTrash, liveTrash, isAttachmentId, attachmentStorageKey, maxAttachmentB64Length, cleanAttachmentName,
   attachmentNameFits, cleanMime, newAttachmentKey, encryptAttachment, decryptAttachment, attachmentBytesIn,
@@ -20,7 +20,7 @@ const fail = (code, message) => new AkariError(code, message);
 
 /**
  * @param {object} deps
- * @param {() => Promise<{ data: any, passwordless: boolean }>} deps.unlocked the open vault, read-only
+ * @param {() => Promise<{ data: any, passwordless: boolean, checkActive: () => void }>} deps.unlocked the open vault, read-only
  * @param {<T>(fn: (draft: any) => T | Promise<T>) => Promise<T>} deps.mutateData the only way to change the data
  * @param {() => number} deps.now
  * @param {{ get: Function, set: Function }} deps.local chrome.storage.local, for the attachment boxes
@@ -244,35 +244,129 @@ export function createItemOperations({ unlocked, mutateData, now, local, removeQ
     return bytes;
   }
 
-  async function addAttachment(itemId, name, mime, data, expectedUpdatedAt) {
-    checkItemId(itemId);
-    const cleanName = cleanAttachmentName(name);
-    if (!cleanName) throw fail(ERR.INVALID, 'Invalid file name');
-    if (!attachmentNameFits(cleanName)) throw fail(ERR.QUOTA, 'File name is too long');
-    const bytes = decodeAttachmentData(data);
+  function checkedFile(rawName, mime, data) {
+    const name = cleanAttachmentName(rawName);
+    if (!name) throw fail(ERR.INVALID, 'Invalid file name');
+    if (!attachmentNameFits(name)) throw fail(ERR.QUOTA, 'File name is too long');
+    return { name, mime: cleanMime(mime), bytes: decodeAttachmentData(data) };
+  }
+
+  function checkCapacity(item, total, size) {
+    if (Array.isArray(item.attachments) && item.attachments.length >= ATTACHMENT_LIMITS.perItem) throw fail(ERR.QUOTA, 'Too many attachments on this item');
+    if (total + size > ATTACHMENT_LIMITS.totalBytes) throw fail(ERR.QUOTA, 'Attachment storage is full');
+  }
+
+  async function storeFile(item, { name, mime, bytes }, written, checkActive = null) {
     const id = crypto.randomUUID();
     const storageKey = attachmentStorageKey(id);
-    let written = false;
+    const meta = { id, name, mime, size: bytes.length, addedAt: now(), key: newAttachmentKey() };
+    const box = await encryptAttachment(meta.key, id, bytes);
+    checkActive?.();
+    written.push(storageKey);
+    await local.set({ [storageKey]: box });
+    item.attachments = [...(Array.isArray(item.attachments) ? item.attachments : []), meta];
+  }
+
+  async function alreadyAttached(item, { name, bytes }) {
+    for (const meta of item.attachments || []) {
+      if (meta.name !== name || meta.size !== bytes.length) continue;
+      const storageKey = attachmentStorageKey(meta.id);
+      const box = (await local.get(storageKey))[storageKey];
+      const saved = await decryptAttachment(meta.key, meta.id, box);
+      const same = saved.length === bytes.length && saved.every((b, i) => b === bytes[i]);
+      saved.fill(0);
+      if (same) return true;
+    }
+    return false;
+  }
+
+  function importFileInput(raw) {
+    try {
+      return checkedFile(raw?.name, raw?.mime, raw?.data);
+    } catch (e) {
+      if (e instanceof AkariError && (e.code === ERR.INVALID || e.code === ERR.QUOTA)) return null;
+      throw e;
+    }
+  }
+
+  async function importFile(target, raw, batch) {
+    batch.checkActive();
+    const file = target && importFileInput(raw);
+    if (!file) return 'skippedAttachments';
+    const { item, existing } = target;
+    try {
+      if (await alreadyAttached(item, file)) return 'duplicateAttachments';
+      try {
+        checkCapacity(item, batch.total, file.bytes.length);
+      } catch (e) {
+        if (e instanceof AkariError && e.code === ERR.QUOTA) return 'skippedAttachments';
+        throw e;
+      }
+      // Encryption and storage failures abort the whole write, including earlier files.
+      await storeFile(item, file, batch.written, batch.checkActive);
+      batch.total += file.bytes.length;
+      if (existing) item.updatedAt = nextUpdatedAt(item, now());
+      return 'attachments';
+    } finally {
+      file.bytes.fill(0);
+    }
+  }
+
+  async function importItemFiles(draft, items, targets, written, checkActive) {
+    pruneTrash(draft, now());
+    const batch = { total: attachmentBytesIn(draft), written, checkActive };
+    /** @type {import('../shared/types').FileImportCounts} */
+    const counts = { attachments: 0, duplicateAttachments: 0, skippedAttachments: 0 };
+    for (const raw of items) {
+      if (raw?.importFiles === undefined) continue;
+      if (!Array.isArray(raw.importFiles)) { counts.skippedAttachments++; continue; }
+      const target = targets.get(raw);
+      for (const file of raw.importFiles) counts[await importFile(target, file, batch)]++;
+    }
+    checkActive();
+    return counts;
+  }
+
+  /** @param {import('../shared/types').ImportedItem[]} items @param {string} vaultId */
+  async function importItems(items, vaultId) {
+    const { checkActive } = await unlocked();
+    if (!Array.isArray(items)) throw fail(ERR.INVALID, 'items must be an array');
+    if (items.length > MAX_IMPORT_ITEMS) throw fail(ERR.INVALID, `Too many items (max ${MAX_IMPORT_ITEMS})`);
+    if (typeof vaultId !== 'string' || !vaultId) throw fail(ERR.INVALID, 'vault required');
+    const written = [];
+    try {
+      return await mutateData(async (draft) => {
+        const targets = new Map();
+        const result = await addImportedItems(draft, items, vaultId, now(), targets);
+        if (!items.some((it) => it?.importFiles !== undefined)) return result;
+        return { ...result, ...await importItemFiles(draft, items, targets, written, checkActive) };
+      });
+    } catch (e) {
+      if (written.length) await removeQuietly(written);
+      throw e;
+    }
+  }
+
+  async function addAttachment(itemId, name, mime, data, expectedUpdatedAt) {
+    checkItemId(itemId);
+    const file = checkedFile(name, mime, data);
+    const written = [];
     try {
       return await mutateData(async (draft) => {
         pruneTrash(draft, now());
         const item = draft.items.find((i) => i.id === itemId);
         if (!item) throw fail(ERR.NOT_FOUND, 'Item not found');
         checkItemVersion(item, expectedUpdatedAt);
-        const list = Array.isArray(item.attachments) ? item.attachments : [];
-        if (list.length >= ATTACHMENT_LIMITS.perItem) throw fail(ERR.QUOTA, 'Too many attachments on this item');
-        if (attachmentBytesIn(draft) + bytes.length > ATTACHMENT_LIMITS.totalBytes) throw fail(ERR.QUOTA, 'Attachment storage is full');
-        const meta = { id, name: cleanName, mime: cleanMime(mime), size: bytes.length, addedAt: now(), key: newAttachmentKey() };
-        const box = await encryptAttachment(meta.key, id, bytes);
-        written = true;
-        await local.set({ [storageKey]: box });
-        item.attachments = [...list, meta];
+        checkCapacity(item, attachmentBytesIn(draft), file.bytes.length);
+        await storeFile(item, file, written);
         item.updatedAt = nextUpdatedAt(item, now());
         return { item: sanitizeItem(item) };
       });
     } catch (e) {
-      if (written) await removeQuietly([storageKey]);
+      if (written.length) await removeQuietly(written);
       throw e;
+    } finally {
+      file.bytes.fill(0);
     }
   }
 
@@ -289,5 +383,5 @@ export function createItemOperations({ unlocked, mutateData, now, local, removeQ
     return { name: meta.name, mime: meta.mime, size: bytes.length, data: toB64(bytes) };
   }
 
-  return { getAll, saveItem, deleteItem, deleteItems, restoreFromTrash, purgeFromTrash, pendingPassword, deletePasskey, linkApp, unlinkApp, addVault, setDefaultEmail, updateVault, deleteVault, addAttachment, getAttachment };
+  return { getAll, saveItem, deleteItem, deleteItems, restoreFromTrash, purgeFromTrash, pendingPassword, deletePasskey, linkApp, unlinkApp, addVault, setDefaultEmail, updateVault, deleteVault, addAttachment, getAttachment, importItems };
 }

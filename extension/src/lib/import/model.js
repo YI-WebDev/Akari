@@ -35,6 +35,12 @@ function cleanExtra(extra) {
     .filter((e) => e.value.trim());
 }
 
+function emptyItem(it) {
+  if (it.importFiles || it.note || it.extra.length) return false;
+  if (it.type === 'login') return !it.url && !it.username && !it.password && !it.totp && !it.passkeys.length;
+  return it.type === 'note' || (hasTemplate(it.type) && !Object.keys(it.fields).length);
+}
+
 export function makeImported(p) {
   const type = TYPE_IDS.includes(p.type) ? p.type : 'login';
   const extra = cleanExtra(p.extra);
@@ -43,6 +49,7 @@ export function makeImported(p) {
     note = [note, fieldsToNote(extra.splice(LIMITS.extraCount).map((e) => [e.label, e.value]))].filter(Boolean).join('\n\n');
   }
   const it = { type, title: str(p.title), note, fav: !!p.fav, extra };
+  if (Array.isArray(p.importFiles) && p.importFiles.length) Object.assign(it, { importFiles: p.importFiles });
   if (type === 'login') {
     Object.assign(it, {
       url: str(p.url),
@@ -60,10 +67,7 @@ export function makeImported(p) {
     it.title = type === 'login' ? hostOf(it.url) || it.username : '';
     it.title ||= type === 'note' ? t('import.title.note', null, 'メモ') : typeLabel(type);
   }
-  const loginEmpty = type === 'login' && !it.url && !it.username && !it.password && !it.totp && !it.passkeys.length;
-  const fieldsEmpty = hasTemplate(type) && !Object.keys(it.fields).length;
-  const empty = !it.note && !it.extra.length && (type === 'note' || loginEmpty || fieldsEmpty);
-  return empty ? null : it;
+  return emptyItem(it) ? null : it;
 }
 
 export function fieldsToNote(fields, extra = '') {

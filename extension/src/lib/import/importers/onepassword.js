@@ -1,6 +1,7 @@
 import { ImportError, fieldsToNote, parseOtp, toMs, bytesToText, parseJson, isZip } from '../model.js';
 import { t } from '../../../shared/i18n.js';
-import { readZip, findEntry } from '../zip.js';
+import { readZip, findManifest } from '../zip.js';
+import { archiveFiles } from '../attachments.js';
 import { hasTemplate, fieldLabel } from '../../../shared/item-types.js';
 import { L, fromEntries, LABEL_RULES } from './_fields.js';
 import { toDate, toMonth, monthOf } from './_values.js';
@@ -88,7 +89,7 @@ function addressEntries(id, label, a, split) {
 }
 
 function makeRun() {
-  return { items: [], skipped: 0, converted: {}, attachments: 0, badTotp: 0 };
+  return { items: [], skipped: 0, converted: {}, archive: archiveFiles(), avatars: new Set(), badTotp: 0 };
 }
 
 const otpExtra = (t) => ({ label: t.label || L('otp', 'ワンタイムパスワード'), value: t.value, secret: true });
@@ -99,7 +100,7 @@ function emit(run, kind, p) {
   const urls = [...new Set(p.urls.map(str).filter(Boolean))];
   const urlExtra = (list) => list.map((u) => ({ label: L('url', 'URL'), value: u, secret: false }));
   const tagExtra = tags.length ? [{ label: L('tags', 'タグ'), value: tags.join(', '), secret: false }] : [];
-  const base = { title, fav, createdAt, updatedAt };
+  const base = { title, fav, createdAt, updatedAt, archiveRefs: p.archiveRefs };
   if (kind === LOGIN || kind === PASSWORD) {
     let totp = null;
     const extraOtp = [];
@@ -162,12 +163,33 @@ function emit(run, kind, p) {
 
 function finish(run) {
   const warnings = Object.entries(run.converted).map(([k, n]) => t('{kind} {n} 件をセキュアノートとして読み込みました', { kind: t(k), n }));
-  if (run.attachments) warnings.push(t('添付ファイル・ドキュメントの中身 {n} 件は読み込まれません', { n: run.attachments }));
   if (run.badTotp) warnings.push(t('読み取れない TOTP 設定 {n} 件はカスタムフィールドに残しました', { n: run.badTotp }));
-  return { items: run.items, skipped: run.skipped, warnings };
+  return run.archive.finish({ items: run.items, skipped: run.skipped, warnings }, run.avatars);
 }
 
-function puxFieldEntries(f, run, splitAddress) {
+function puxFilePath(doc) {
+  const id = doc?.documentId;
+  const name = doc?.fileName;
+  if (typeof id !== 'string' || !id || /[/\\]/.test(id) || typeof name !== 'string') return null;
+  return id + '__' + name;
+}
+
+function* puxSectionFields(details) {
+  for (const section of Array.isArray(details.sections) ? details.sections : []) {
+    if (Array.isArray(section?.fields)) yield* section.fields;
+  }
+}
+
+function puxDocuments(details) {
+  const documents = [];
+  for (const field of puxSectionFields(details)) {
+    if (field?.value?.file) documents.push(field.value.file);
+  }
+  if (details.documentAttributes) documents.push(details.documentAttributes);
+  return documents;
+}
+
+function puxFieldEntries(f, splitAddress) {
   const id = str(f.id);
   const label = str(f.title) || id || L('field', '項目');
   const value = f.value && typeof f.value === 'object' ? f.value : {};
@@ -182,7 +204,6 @@ function puxFieldEntries(f, run, splitAddress) {
     case 'address': return addressEntries(id, label, x, splitAddress);
     case 'reference': return [];
     case 'file':
-      run.attachments++;
       return one(str(x.fileName) ? t('（添付ファイル: {name}）', { name: str(x.fileName) }) : t('（添付ファイル: 名前なし）'));
     case 'sshKey': {
       if (typeof x !== 'object') return one(x, true);
@@ -201,10 +222,15 @@ function puxFieldEntries(f, run, splitAddress) {
 
 function from1puxItem(run, item) {
   if (!item || typeof item !== 'object') { run.skipped++; return; }
-  if (item.trashed === true || item.state === 'trashed' || item.state === 'deleted') { run.skipped++; return; }
+  const d = item.details || {};
+  const documents = puxDocuments(d);
+  if (item.trashed === true || item.state === 'trashed' || item.state === 'deleted') {
+    for (const doc of documents) run.archive.exclude(puxFilePath(doc));
+    run.skipped++;
+    return;
+  }
   const kind = CATEGORIES[item.categoryUuid] || 'その他のアイテム';
   const ov = item.overview || {};
-  const d = item.details || {};
   let username = '', password = '';
   const totps = [], entries = [];
 
@@ -218,23 +244,21 @@ function from1puxItem(run, item) {
   }
   if (!password && typeof d.password === 'string') password = d.password;
 
-  for (const s of Array.isArray(d.sections) ? d.sections : []) {
-    for (const f of Array.isArray(s?.fields) ? s.fields : []) {
-      if (!f) continue;
-      if (f.value && typeof f.value === 'object' && 'totp' in f.value) {
-        if (str(f.value.totp)) totps.push({ label: str(f.title), value: str(f.value.totp) });
-        continue;
-      }
-      entries.push(...puxFieldEntries(f, run, kind === 'identity'));
+  for (const f of puxSectionFields(d)) {
+    if (!f) continue;
+    if (f.value && typeof f.value === 'object' && 'totp' in f.value) {
+      if (str(f.value.totp)) totps.push({ label: str(f.title), value: str(f.value.totp) });
+      continue;
     }
+    entries.push(...puxFieldEntries(f, kind === 'identity'));
   }
   if (d.documentAttributes) {
-    run.attachments++;
     entries.push({ id: 'fileName', label: L('fileName', 'ファイル名'), value: str(d.documentAttributes.fileName) });
   }
 
   emit(run, kind, {
     title: str(ov.title),
+    archiveRefs: documents.map((doc) => run.archive.claim(puxFilePath(doc), doc.fileName, doc.decryptedSize)),
     username,
     password,
     urls: [ov.url, ...(Array.isArray(ov.urls) ? ov.urls.map((u) => u?.url) : [])],
@@ -253,7 +277,9 @@ function parse1puxData(run, data) {
     throw new ImportError('INVALID_FORMAT', t('1Password の export.data の形式が正しくありません'));
   }
   for (const account of data.accounts) {
+    if (typeof account?.attrs?.avatar === 'string') run.avatars.add(account.attrs.avatar);
     for (const vault of Array.isArray(account?.vaults) ? account.vaults : []) {
+      if (typeof vault?.attrs?.avatar === 'string') run.avatars.add(vault.attrs.avatar);
       for (const item of Array.isArray(vault?.items) ? vault.items : []) from1puxItem(run, item);
     }
   }
@@ -348,11 +374,10 @@ export async function parse(file) {
   const run = makeRun();
   if (isZip(file.bytes)) {
     const entries = readZip(file.bytes);
-    const data = findEntry(entries, 'export.data');
+    const data = findManifest(entries, 'export.data');
     if (data) {
+      run.archive = archiveFiles(entries, data);
       parse1puxData(run, parseJson(bytesToText(await data.bytes()), t('1Password（export.data）')));
-      const attachmentFileCount = entries.filter((e) => /^files\//i.test(e.name)).length;
-      run.attachments = Math.max(run.attachments, attachmentFileCount);
       return finish(run);
     }
     const pif = entries.find((e) => /\.1pif$/i.test(e.name));

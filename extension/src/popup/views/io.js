@@ -45,12 +45,15 @@ export function setRoving(items, idx) {
   items.forEach((b, k) => { b.tabIndex = k === idx ? 0 : -1; });
 }
 
-export function arrowNav(root, selector, { cols = 1, onMove } = {}) {
+/** @param {{ grid?: boolean, onMove?: (button: HTMLElement) => void }} [options] */
+export function arrowNav(root, selector, options = {}) {
+  const { grid = false, onMove } = options;
   root.addEventListener('keydown', (e) => {
     if (isComposing(e) || e.altKey || e.ctrlKey || e.metaKey) return;
     const items = [...root.querySelectorAll(selector)].filter((b) => !b.disabled);
     const i = items.indexOf(document.activeElement);
     if (i < 0) return;
+    const cols = grid ? getComputedStyle(root).gridTemplateColumns.split(' ').length : 1;
     const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols }[e.key];
     let n;
     if (step != null) n = i + step;

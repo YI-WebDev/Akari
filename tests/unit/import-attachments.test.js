@@ -1,0 +1,397 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { gzipSync } from 'node:zlib';
+import { makeZip } from './_zip.js';
+import { setupUnlocked, PW } from './_vault-harness.js';
+import { MSG, ATTACHMENT_LIMITS } from '../../extension/src/shared/messages.js';
+import { ATTACHMENT_KEY_PREFIX, VAULT_KEY } from '../../extension/src/shared/storage-keys.js';
+import { parseImport } from '../../extension/src/lib/import/index.js';
+import { detectSource } from '../../extension/src/lib/import/detect.js';
+import { encryptPgp } from '../../extension/src/lib/pgp.js';
+
+const payload = Buffer.from([0, 1, 127, 128, 254, 255]);
+const data = payload.toString('base64');
+const file = (name, text = data) => ({ name, mime: 'application/octet-stream', data: text });
+const parse = (source, bytes, name = 'export.zip', password) => parseImport({ source, file: { name, bytes }, password });
+const utf8 = (s) => new TextEncoder().encode(s);
+const proton = (items) => JSON.stringify({ vaults: { personal: { items } } });
+const note = (name, files, text = '') => ({ state: 1, files, data: { type: 'note', metadata: { name, note: text } } });
+const login = (files) => ({
+  state: 1, files, data: { type: 'login', metadata: { name: 'Demo' }, content: { itemUsername: 'dummy' } },
+});
+const archive = (items, files) => makeZip({ 'Proton Pass/data.json': proton(items), ...files });
+const get = (call, item, i = 0) => call(MSG.VAULT_GET_ATTACHMENT, { itemId: item.id, attachmentId: item.attachments[i].id });
+const save = (call, items, vault = 'work') => call(MSG.VAULT_IMPORT_ITEMS, { items, vault });
+const boxes = (local) => [...local.map.keys()].filter((k) => k.startsWith(ATTACHMENT_KEY_PREFIX));
+
+test('Proton ZIP associates exact file names with their owner, including an otherwise empty note', async () => {
+  const name = '画像 1.42f1a67c.png';
+  const zip = archive([login([name]), note('Document', ['manual.txt']), { ...note('Trashed', ['old']), state: 2 }], {
+    ['Proton Pass/files/' + name]: payload, 'Proton Pass/files/manual.txt': 'manual',
+    'Proton Pass/files/old': 'deleted', 'Proton Pass/files/unrelated.txt': 'unknown', 'elsewhere/manual.txt': 'wrong',
+  });
+  const out = await parse('protonpass', zip);
+  assert.equal(out.items.length, 2);
+  assert.equal(out.skipped, 1);
+  assert.equal(out.items[0].importFiles[0].name, name);
+  assert.equal(out.items[0].importFiles[0].data, data);
+  assert.deepEqual(out.items[1].importFiles, [file('manual.txt', btoa('manual'))]);
+  assert.equal(out.skippedAttachments, 2);
+  assert.ok(out.warnings.some((w) => w.includes('添付ファイル 2 件')));
+});
+
+test('Proton PGP ZIP is detected even with a file called data.json, requests a password, and keeps attachments', async () => {
+  const password = 'demo-export-passphrase';
+  const pgp = await encryptPgp(utf8(proton([login(['data.json'])])), password);
+  const bytes = makeZip({ 'Proton Pass/files/data.json': payload, 'Proton Pass/data.pgp': pgp }, { deflate: false });
+  assert.equal(await detectSource({ name: 'archive.zip', bytes }), 'protonpass');
+  await assert.rejects(parse('protonpass', bytes), { code: 'NEEDS_PASSWORD' });
+  await assert.rejects(parse('protonpass', bytes, 'export.zip', 'wrong'), { code: 'BAD_PASSWORD' });
+  const out = await parse('protonpass', bytes, 'export.zip', password);
+  assert.equal(out.items[0].importFiles[0].data, data);
+  assert.deepEqual(out.warnings, []);
+});
+
+test('ZIP images keep preview support based on their contents, never just a filename', async () => {
+  const samples = [
+    ['png', Buffer.from('89504e470d0a1a0a', 'hex'), 'image/png'],
+    ['jpeg', Buffer.from('ffd8ffe0', 'hex'), 'image/jpeg'],
+    ['gif', 'GIF89a', 'image/gif'],
+    ['webp', 'RIFF1234WEBP', 'image/webp'],
+    ['fake.png', '<svg></svg>', 'application/octet-stream'],
+  ];
+  const files = Object.fromEntries(samples.map(([name, bytes]) => ['Proton Pass/files/' + name, bytes]));
+  const parsed = await parse('protonpass', archive([login(samples.map(([name]) => name))], files));
+  assert.deepEqual(parsed.items[0].importFiles.map((f) => f.mime), samples.map(([, , mime]) => mime));
+});
+
+test('conflicting ZIP manifests fail regardless of directory order, including JSON plus PGP', async () => {
+  for (const [first, second] of [['Alpha', 'Beta'], ['Beta', 'Alpha']]) {
+    const bytes = makeZip({
+      'data.json': proton([note(first, ['shared'])]), 'datb.json': proton([note(second, ['shared'])]), 'files/shared': payload,
+    });
+    const buf = Buffer.from(bytes.buffer);
+    while (buf.indexOf('datb.json') >= 0) buf.write('data.json', buf.indexOf('datb.json'));
+    await assert.rejects(parse('protonpass', bytes), { code: 'INVALID_FORMAT', message: /複数/ });
+    await assert.rejects(parse('bitwarden', bytes), { code: 'INVALID_FORMAT', message: /複数/ });
+  }
+  const conflict = makeZip({ 'data.json': proton([login([])]), 'data.pgp': 'dummy' });
+  await assert.rejects(parse('protonpass', conflict), { code: 'INVALID_FORMAT', message: /複数/ });
+  const mixed = makeZip({ 'export.data': '{}', 'backup/export.data': '{}' });
+  await assert.rejects(parse('1password', mixed), { code: 'INVALID_FORMAT', message: /複数/ });
+});
+
+test('multiple owners in a Proton or 1PUX archive never get an ambiguous file, in either order', async () => {
+  for (const order of [['Alpha', 'Beta'], ['Beta', 'Alpha']]) {
+    const rows = order.map((name) => note(name, ['shared', name], 'dummy'));
+    const raw = archive(rows, { 'Proton Pass/files/shared': payload,
+      'Proton Pass/files/Alpha': 'a', 'Proton Pass/files/Beta': 'b' });
+    const out = await parse('protonpass', raw);
+    assert.equal(out.skippedAttachments, 2);
+    assert.deepEqual(out.items.map((it) => it.importFiles.map((f) => f.name)), order.map((name) => [name]));
+    const doc = { documentId: 'same', fileName: 'shared' };
+    const items = order.map((title) => ({ categoryUuid: '006', overview: { title }, details: { documentAttributes: doc } }));
+    const zip = makeZip({ 'export.data': JSON.stringify({ accounts: [{ vaults: [{ items }] }] }), 'files/same__shared': payload });
+    const parsed = await parse('1password', zip, 'example.1pux');
+    assert.equal(parsed.skippedAttachments, 2);
+    assert.ok(parsed.items.every((it) => !it.importFiles));
+  }
+});
+
+test('a trashed or deleted item can never donate a shared ZIP file to a visible item', async () => {
+  for (const reverse of [false, true]) {
+    const order = (a, b) => reverse ? [b, a] : [a, b];
+    const rows = order(note('Visible', ['shared'], 'dummy'), { ...note('Old', ['shared']), state: 2 });
+    const out = await parse('protonpass', archive(rows, { 'Proton Pass/files/shared': payload }));
+    const doc = { documentId: 'same', fileName: 'shared' };
+    const section = { fields: [{ value: { file: doc } }] };
+    const visible = { categoryUuid: '006', overview: { title: 'Visible' }, details: { documentAttributes: doc } };
+    const items = order(visible, { state: 'deleted', details: { sections: [section] } });
+    const zip = makeZip({ 'export.data': JSON.stringify({ accounts: [{ vaults: [{ items }] }] }), 'files/same__shared': payload });
+    const pux = await parse('1password', zip, 'example.1pux');
+    const bitwarden = order({ name: 'Same', type: 2, notes: 'dummy' }, { name: 'Same', type: 2, deletedDate: '2025-01-01' });
+    const bw = await parse('bitwarden', makeZip({ 'data.json': JSON.stringify({ items: bitwarden }), 'attachments/Same/file': payload }));
+    for (const result of [out, pux, bw]) {
+      assert.equal(result.items.length, 1);
+      assert.equal(result.skipped, 1);
+      assert.equal(result.skippedAttachments, 1);
+      assert.equal(result.items[0].importFiles, undefined);
+    }
+  }
+});
+
+test('unavailable, ambiguous, empty, damaged or out-of-folder files are never substituted', async () => {
+  const raw = [login(['missing', 'empty', '../private', 'dupA', 'bad', 'keep'])];
+  const zip = makeZip({
+    'data.json': proton(raw), 'files/dupA': 'A', 'files/dupB': 'B', 'files/empty': '',
+    'files/bad': 'damaged-content', 'private': 'wrong', 'other/missing': 'wrong', 'files/keep': payload,
+  }, { deflate: false });
+  const buf = Buffer.from(zip.buffer);
+  while (buf.indexOf('dupB') >= 0) buf.write('dupA', buf.indexOf('dupB'));
+  buf[buf.indexOf('damaged-content')] ^= 1;
+  const out = await parse('protonpass', zip);
+  assert.deepEqual(out.items[0].importFiles, [file('keep')]);
+  assert.equal(out.skippedAttachments, 5);
+  const bare = await parse('protonpass', utf8(proton([login(['not-exported'])])), 'data.json');
+  assert.equal(bare.skippedAttachments, 1);
+  assert.equal(bare.items[0].importFiles, undefined);
+});
+
+test('file count and uncompressed size are bounded per item and a later valid file still imports', async () => {
+  const names = Array.from({ length: 11 }, (_, i) => 'doc' + i);
+  const files = Object.fromEntries(names.map((name) => ['Proton Pass/files/' + name, payload]));
+  files['Proton Pass/files/large'] = Buffer.alloc(ATTACHMENT_LIMITS.fileBytes + 1);
+  const out = await parse('protonpass', archive([login(['large', ...names])], files));
+  assert.deepEqual(out.items[0].importFiles.map((f) => f.name), names.slice(0, 10));
+  assert.equal(out.skippedAttachments, 2);
+});
+
+test('a central directory entry cannot point at a different local file, even with matching size and CRC', async () => {
+  const bytes = archive([login(['one', 'two'])], { 'Proton Pass/files/one': payload, 'Proton Pass/files/two': 'ok' });
+  const buf = Buffer.from(bytes.buffer);
+  buf.write('Proton Pass/files/bad', buf.indexOf('Proton Pass/files/one'));
+  const out = await parse('protonpass', bytes);
+  assert.deepEqual(out.items[0].importFiles, [file('two', btoa('ok'))]);
+  assert.equal(out.skippedAttachments, 1);
+});
+
+test('a file-only export with no readable attachments gives a reason and suggests the original archive', async () => {
+  const bytes = archive([note('Only', ['missing'])], {});
+  await assert.rejects(parse('protonpass', bytes), { code: 'EMPTY', message: /添付ファイル.*書き出し/ });
+});
+
+test('an attachment-only note survives parsing, and repeated imports respect total space including the trash', async () => {
+  const { call, chrome } = await setupUnlocked();
+  const { totalBytes, fileBytes } = ATTACHMENT_LIMITS;
+  const full = Math.floor(totalBytes / fileBytes);
+  const names = Array.from({ length: full }, (_, i) => 'big' + i);
+  const files = Object.fromEntries(names.map((n) => ['Proton Pass/files/' + n, Buffer.alloc(fileBytes, 1)]));
+  const remaining = totalBytes % fileBytes;
+  files['Proton Pass/files/last'] = Buffer.alloc(remaining);
+  files['Proton Pass/files/extra'] = payload;
+  const zip = archive([note('Full', names), note('Other', ['last', 'extra'], 'sample')], files);
+  const parsed = await parse('protonpass', zip);
+  assert.equal(parsed.skippedAttachments, 1);
+  assert.equal(parsed.items[0].importFiles.length, full);
+  assert.equal((await save(call, [parsed.items[0]])).attachments, full);
+  const first = (await call(MSG.VAULT_GET_ALL)).items[0];
+  assert.equal(first.attachments[0].size, fileBytes);
+  await call(MSG.VAULT_DELETE_ITEM, { id: first.id });
+  const last = parsed.items[1];
+  const result = await save(call, [{ ...last, importFiles: [...last.importFiles, file('extra')] }]);
+  assert.equal(result.attachments, 1);
+  assert.equal(result.skippedAttachments, 1);
+  assert.equal((await save(call, [last])).duplicateAttachments, 1);
+  assert.equal(boxes(chrome.storage.local).length, full + 1);
+});
+
+test('1PUX links documents and section fields by document ID, even with identical display names', async () => {
+  const doc = { documentId: 'doc1', fileName: '同名.pdf', decryptedSize: payload.length };
+  const items = [
+    { categoryUuid: '006', overview: { title: 'Document' }, details: { documentAttributes: doc } },
+    { categoryUuid: '001', overview: { title: 'Login' }, details: { password: 'demo',
+      sections: [{ fields: [{ value: { file: { ...doc, documentId: 'doc2' } } }] }] } },
+  ];
+  const zip = makeZip({ 'export.data': JSON.stringify({ accounts: [{ vaults: [{ items }] }] }),
+    'files/doc1__同名.pdf': payload, 'files/doc2__同名.pdf': 'second' });
+  const out = await parse('1password', zip, 'export.1pux');
+  assert.deepEqual(out.items.map((it) => it.importFiles[0].data), [data, btoa('second')]);
+  assert.ok(out.items.every((it) => it.importFiles[0].name === doc.fileName));
+  assert.ok(!out.warnings.some((w) => w.includes('添付ファイル')));
+});
+
+test('1PUX ignores declared avatars only, leaving document attachments and unknown files accounted for', async () => {
+  const doc = { documentId: 'doc', fileName: 'photo.png' };
+  const items = [{ categoryUuid: '006', overview: { title: 'Document' }, details: { documentAttributes: doc } }];
+  const accounts = [{ attrs: { avatar: 'profile.png' }, vaults: [{ attrs: { avatar: 'vault.png' }, items }] }];
+  const files = { 'export.data': JSON.stringify({ accounts }), 'files/profile.png': 'account icon',
+    'files/vault.png': 'vault icon', 'files/doc__photo.png': payload };
+  const parsed = await parse('1password', makeZip(files));
+  assert.equal(parsed.items[0].importFiles[0].data, data);
+  assert.equal(parsed.skippedAttachments, undefined);
+  assert.deepEqual(parsed.warnings, ['ドキュメント 1 件をセキュアノートとして読み込みました']);
+  const extra = await parse('1password', makeZip({ ...files, 'files/unknown.png': 'unidentified' }));
+  assert.equal(extra.skippedAttachments, 1);
+});
+
+test('Bitwarden matches only unambiguous attachment directories, with exporter name escaping or an exact ID', async () => {
+  const items = ['One/Two?', 'Same', 'Same', 'Test', 'Unknown'].map((name, i) => ({ id: 'id-' + i, name, type: 2, notes: 'item ' + i }));
+  const zip = makeZip({ 'data.json': JSON.stringify({ items }), 'attachments/One_Two_/file.txt': payload,
+    'attachments/Same/secret': 'a', 'attachments/Same_1/secret': 'b', 'attachments/id-3/file.txt': 'by id',
+    'attachments/Unknown/../extra': 'wrong', 'attachments/unknown/wrong': 'wrong' });
+  const out = await parse('bitwarden', zip);
+  assert.deepEqual(out.items.map((it) => it.importFiles?.[0].data), [data, undefined, undefined, btoa('by id'), undefined]);
+  assert.equal(out.skippedAttachments, 4);
+});
+
+test('Enpass takes inline bytes and MIME only, and reports malformed data and size mismatches', async () => {
+  const items = [{ title: 'Enpass', category: 'note', attachments: [
+    { name: 'doc.txt', kind: 'text/plain', data, size: payload.length },
+    { name: 'bad', data: '!' }, { name: 'short', data, size: 40 },
+  ] }];
+  const out = await parse('enpass', utf8(JSON.stringify({ items })), 'export.json');
+  assert.deepEqual(out.items[0].importFiles, [{ name: 'doc.txt', mime: 'text/plain', data }]);
+  assert.equal(out.skippedAttachments, 2);
+});
+
+test('KeePass XML reads inline and shared gzip binaries, and skips missing, protected and oversized bytes', async () => {
+  const gz = (b) => gzipSync(b).toString('base64');
+  const xml = '<KeePassFile><Meta><Binaries><Binary ID="0" Compressed="True">' + gz(payload) + '</Binary>' +
+    '<Binary ID="1" Compressed="True">' + gz(Buffer.alloc(ATTACHMENT_LIMITS.fileBytes + 1)) + '</Binary></Binaries></Meta>' +
+    '<Root><Group><Entry><String><Key>Title</Key><Value>Demo</Value></String>' +
+    '<Binary><Key>one</Key><Value Ref="0"/></Binary><Binary><Key>two</Key><Value>' + data + '</Value></Binary>' +
+    '<Binary><Key>missing</Key><Value Ref="2"/></Binary><Binary><Key>big</Key><Value Ref="1"/></Binary>' +
+    '<Binary><Key>protected</Key><Value Protected="True">' + data + '</Value></Binary>' +
+    '</Entry><Entry><Binary><Key>third</Key><Value Ref="0"/></Binary></Entry></Group></Root></KeePassFile>';
+  const out = await parse('keepass', utf8(xml), 'export.xml');
+  assert.deepEqual(out.items.map((i) => i.importFiles), [[file('one'), file('two')], [file('third')]]);
+  assert.equal(out.skippedAttachments, 3);
+});
+
+test('KeePass decodes each shared binary once, including failures, and checks every referring name', async (t) => {
+  const valid = gzipSync(payload).toString('base64');
+  const invalid = btoa('not gzip data');
+  const body = (key, ref) => '<Binary><Key>' + key + '</Key><Value Ref="' + ref + '"/></Binary>';
+  const entry = (name) => '<Entry>' + body(name, 1) + body('bad', 2) + '</Entry>';
+  const xml = '<KeePassFile><Meta><Binaries><Binary ID="1" Compressed="True">' + valid + '</Binary>' +
+    '<Binary ID="2" Compressed="True">' + invalid + '</Binary></Binaries></Meta><Root><Group>' +
+    entry('') + entry('left') + entry('right') + '</Group></Root></KeePassFile>';
+  const decode = globalThis.atob;
+  const calls = [];
+  t.mock.method(globalThis, 'atob', (s) => {
+    if (s === valid || s === invalid) calls.push(s);
+    return decode(s);
+  });
+  const parsed = await parse('keepass', utf8(xml), 'shared.xml');
+  assert.deepEqual(parsed.items.map((i) => i.importFiles), [[file('left')], [file('right')]]);
+  assert.equal(parsed.skippedAttachments, 4);
+  assert.equal(calls.filter((s) => s === valid).length, 1);
+  assert.equal(calls.filter((s) => s === invalid).length, 1);
+});
+
+const draft = (importFiles, title = 'Demo') => ({ type: 'note', title, note: 'demo note', importFiles });
+
+test('vault/importItems commits encrypted files with their owner in one vault write, through lock and backup', async () => {
+  const { call, chrome } = await setupUnlocked();
+  const local = chrome.storage.local;
+  let vaultWrites = 0;
+  const set = local.set.bind(local);
+  local.set = async (values) => {
+    if (VAULT_KEY in values) vaultWrites++;
+    return set(values);
+  };
+  const result = await save(call, [draft([{ ...file('demo.bin'), id: 'supplied', key: 'untrusted' }, file('second.txt', btoa('demo document'))])]);
+  assert.equal(result.added, 1);
+  assert.equal(result.attachments, 2);
+  assert.equal(result.skippedAttachments, 0);
+  assert.equal(vaultWrites, 1);
+  assert.equal(boxes(local).length, 2);
+  const stored = JSON.stringify([...local.map]);
+  assert.ok(!stored.includes('demo.bin') && !stored.includes(btoa('demo document')));
+  await call(MSG.VAULT_LOCK);
+  await assert.rejects(save(call, [draft([file('third')])]), { code: 'LOCKED' });
+  await call(MSG.VAULT_UNLOCK, { masterPassword: PW });
+  const [item] = (await call(MSG.VAULT_GET_ALL)).items;
+  assert.equal(item.vault, 'work');
+  assert.ok(!('importFiles' in item));
+  assert.ok(item.attachments.every((a) => a.id !== 'supplied' && !('key' in a) && !('data' in a)));
+  assert.equal((await get(call, item)).data, data);
+  const { json } = await call(MSG.VAULT_EXPORT);
+  const second = await setupUnlocked();
+  await second.call(MSG.VAULT_IMPORT, { json, masterPassword: PW });
+  const [restored] = (await second.call(MSG.VAULT_GET_ALL)).items;
+  assert.equal((await get(second.call, restored, 1)).data, btoa('demo document'));
+});
+
+test('reimport fills missing files on the exact item only, keeps changed content and never duplicates identical bytes', async () => {
+  const { call, chrome } = await setupUnlocked();
+  await save(call, [draft(undefined)]);
+  const before = (await call(MSG.VAULT_GET_ALL)).items[0];
+  const items = [draft([file('a'), file('a', btoa('other!'))])];
+  assert.equal((await save(call, items, 'personal')).skippedAttachments, 2);
+  assert.equal(boxes(chrome.storage.local).length, 0);
+  const res = await save(call, items);
+  assert.equal(res.duplicates, 1);
+  assert.equal(res.attachments, 2);
+  const [after] = (await call(MSG.VAULT_GET_ALL)).items;
+  assert.equal(after.id, before.id);
+  assert.ok(after.updatedAt > before.updatedAt);
+  const again = await save(call, items);
+  assert.equal(again.attachments, 0);
+  assert.equal(again.duplicateAttachments, 2);
+  assert.equal(again.skippedAttachments, 0);
+  assert.equal(boxes(chrome.storage.local).length, 2);
+  assert.equal((await call(MSG.VAULT_GET_ALL)).items[0].updatedAt, after.updatedAt);
+  assert.equal((await get(call, after)).data, data);
+  assert.equal((await get(call, after, 1)).data, btoa('other!'));
+});
+
+test('ambiguity in existing items or a loose login match cannot divert a file to the wrong item', async () => {
+  const { call, chrome } = await setupUnlocked();
+  const raw = { title: 'One', url: 'https://example.test/app', username: 'dummy', vault: 'work' };
+  await call(MSG.VAULT_SAVE_ITEM, { item: raw });
+  const attempt = (other) => save(call, [{ ...raw, ...other, importFiles: [file('demo')] }]);
+  assert.equal((await attempt({ title: 'Two' })).skippedAttachments, 1);
+  assert.equal((await attempt({ url: 'https://example.test/path' })).skippedAttachments, 1);
+  await call(MSG.VAULT_SAVE_ITEM, { item: raw });
+  assert.equal((await attempt({})).skippedAttachments, 1);
+  assert.deepEqual(boxes(chrome.storage.local), []);
+});
+
+test('vault checks imported bytes and names, rejects metadata injection and counts invalid owners and overflow', async () => {
+  const { call } = await setupUnlocked();
+  const bad = [null, file(''), file('empty', ''), file('invalid', '***'), file('x'.repeat(256)), { name: 'old', id: 'arbitrary' }];
+  const good = Array.from({ length: 11 }, (_, i) => file('test/' + i));
+  const res = await save(call, [
+    { ...draft([...bad, ...good]), attachments: [{ name: 'not accepted', id: 'arbitrary' }] },
+    { type: 'login', password: 'x'.repeat(1200), importFiles: [file('unowned')] },
+  ]);
+  assert.equal(res.invalid, 1);
+  assert.equal(res.attachments, 10);
+  assert.equal(res.skippedAttachments, bad.length + 2);
+  const [item] = (await call(MSG.VAULT_GET_ALL)).items;
+  assert.deepEqual(item.attachments.map((a) => a.name), good.slice(0, 10).map((f) => f.name.replace('/', '_')));
+});
+
+test('locking during an import stops subsequent attachment writes and discards the new boxes', async () => {
+  const { call, chrome } = await setupUnlocked();
+  const local = chrome.storage.local;
+  const record = local.map.get(VAULT_KEY);
+  const set = local.set.bind(local);
+  let writes = 0;
+  local.set = async (values) => {
+    await set(values);
+    if (Object.keys(values).some((k) => k.startsWith(ATTACHMENT_KEY_PREFIX)) && ++writes === 1) await call(MSG.VAULT_LOCK);
+  };
+  await assert.rejects(save(call, [draft([file('one'), file('two')])]), { code: 'LOCKED' });
+  assert.equal(writes, 1);
+  assert.deepEqual(boxes(local), []);
+  assert.deepEqual(local.map.get(VAULT_KEY), record);
+});
+
+for (const fault of ['second file', 'vault write']) {
+  test('a failing ' + fault + ' rolls back only this import and permits retry', async () => {
+    const { call, chrome } = await setupUnlocked();
+    const local = chrome.storage.local;
+    await save(call, [draft([file('first')])]);
+    const original = boxes(local);
+    const record = local.map.get(VAULT_KEY);
+    const items = [draft([file('new')]), draft([file('two')], 'Other')];
+    const set = local.set.bind(local);
+    let writes = 0;
+    local.set = async (values) => {
+      if (Object.keys(values).some((k) => k.startsWith(ATTACHMENT_KEY_PREFIX))) writes++;
+      if (fault === 'second file' ? writes === 2 : VAULT_KEY in values) throw new Error('simulated disk full');
+      return set(values);
+    };
+    await assert.rejects(save(call, items), /simulated disk full/);
+    assert.deepEqual(boxes(local), original);
+    assert.deepEqual(local.map.get(VAULT_KEY), record);
+    const { items: remaining } = await call(MSG.VAULT_GET_ALL);
+    assert.equal(remaining.length, 1);
+    assert.equal(remaining[0].attachments.length, 1);
+    local.set = set;
+    assert.equal((await save(call, items)).attachments, 2);
+    assert.equal(boxes(local).length, 3);
+  });
+}

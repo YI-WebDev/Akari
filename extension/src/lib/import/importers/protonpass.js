@@ -1,6 +1,7 @@
 import { ImportError, fieldsToNote, parseOtp, toMs, bytesToText, parseJson, isZip } from '../model.js';
 import { t } from '../../../shared/i18n.js';
-import { readZip, findEntry } from '../zip.js';
+import { readZip, findManifest } from '../zip.js';
+import { archiveFiles } from '../attachments.js';
 import { csvToObjects } from '../csv.js';
 import { decodeMsgpack } from '../msgpack.js';
 import { fromB64, toB64url, concat } from '../../../shared/bytes.js';
@@ -80,7 +81,7 @@ function detectTemplate(names) {
 const str = (v) => (v == null ? '' : String(v).trim());
 
 function makeRun() {
-  return { items: [], skipped: 0, converted: {}, badTotp: 0, badPasskeys: 0, attachments: 0 };
+  return { items: [], skipped: 0, converted: {}, badTotp: 0, badPasskeys: 0 };
 }
 
 const MAX_PASSKEY_BYTES = 64 * 1024;
@@ -230,6 +231,7 @@ function pushLogin(run, p) {
   run.items.push({
     type: 'login', title: p.title, url: urls[0] || '', username: p.username, password: p.password, totp,
     passkeys: p.passkeys || [],
+    archiveRefs: p.archiveRefs,
     fav: p.fav, createdAt: p.createdAt, updatedAt: p.updatedAt, note: p.note,
     extra: [...urls.slice(1).map((u) => ({ label: L('url', 'URL'), value: u, secret: false })), ...otpExtra, ...p.extra],
   });
@@ -300,7 +302,11 @@ function custom(entries) {
   return fromEntries(type, entries, rules).item();
 }
 
-function fromJson(run, json) {
+function protonFiles(files, names) {
+  return Array.isArray(names) ? names.map((name) => files.claim(name)) : [];
+}
+
+function fromJson(run, json, files) {
   if (json?.encrypted === true) {
     throw new ImportError('UNSUPPORTED', t('暗号化された Proton Pass の書き出しは、PGP 暗号化（.pgp）か暗号化なしで書き出したファイルを選んでください'));
   }
@@ -309,11 +315,18 @@ function fromJson(run, json) {
   }
   for (const vault of Object.values(json.vaults)) {
     for (const it of Array.isArray(vault?.items) ? vault.items : []) {
-      if (!it || typeof it !== 'object' || !it.data || it.state === TRASHED_STATE) { run.skipped++; continue; }
+      if (!it?.data || it.state === TRASHED_STATE) {
+        if (Array.isArray(it?.files)) it.files.forEach(files.exclude);
+        run.skipped++;
+        continue;
+      }
       const d = it.data;
       const m = d.metadata || {};
       const c = d.content && typeof d.content === 'object' ? d.content : {};
-      const base = { title: str(m.name), note: m.note, fav: it.pinned === true, createdAt: toMs(it.createTime), updatedAt: toMs(it.modifyTime) };
+      const base = {
+        title: str(m.name), note: m.note, fav: it.pinned === true, createdAt: toMs(it.createTime), updatedAt: toMs(it.modifyTime),
+        archiveRefs: protonFiles(files, it.files),
+      };
       const extraFields = Array.isArray(d.extraFields) ? d.extraFields : [];
       const fields = d.type === 'identity' ? extraFields.filter((f) => f && typeof f === 'object') : allFields(d, c);
 
@@ -391,29 +404,28 @@ function fromCsv(run, text) {
 
 export async function parse(file, ctx = {}) {
   const run = makeRun();
+  let files = archiveFiles();
   if (isZip(file.bytes)) {
     const entries = readZip(file.bytes);
-    const data = findEntry(entries, 'Proton Pass/data.json', 'data.json');
+    const data = findManifest(entries, 'Proton Pass/data.json', 'Proton Pass/data.pgp', 'data.json', 'data.pgp');
+    if (!data) throw new ImportError('INVALID_FORMAT', t('Proton Pass の ZIP に data.json が見つかりませんでした'));
     let json;
-    if (data) {
-      json = parseJson(bytesToText(await data.bytes()), 'Proton Pass');
-    } else {
-      const pgp = findEntry(entries, 'Proton Pass/data.pgp', 'data.pgp');
-      if (!pgp) throw new ImportError('INVALID_FORMAT', t('Proton Pass の ZIP に data.json が見つかりませんでした'));
+    if (/\.pgp$/i.test(data.name)) {
       if (!ctx.password) throw new ImportError('NEEDS_PASSWORD', t('PGP で暗号化された Proton Pass の書き出しです。パスフレーズを入力してください'));
       const { decryptPgp } = await import('../../pgp.js');
-      json = parseJson(bytesToText(await decryptPgp(await pgp.bytes(), ctx.password)), 'Proton Pass');
+      json = parseJson(bytesToText(await decryptPgp(await data.bytes(), ctx.password)), 'Proton Pass');
+    } else {
+      json = parseJson(bytesToText(await data.bytes()), 'Proton Pass');
     }
-    run.attachments = entries.filter((e) => e !== data && /(^|\/)files\//i.test(e.name)).length;
-    fromJson(run, json);
+    files = archiveFiles(entries, data);
+    fromJson(run, json, files);
   } else {
     const text = bytesToText(file.bytes);
-    if (/^\s*\{/.test(text)) fromJson(run, parseJson(text, 'Proton Pass'));
+    if (/^\s*\{/.test(text)) fromJson(run, parseJson(text, 'Proton Pass'), files);
     else fromCsv(run, text);
   }
   const warnings = Object.entries(run.converted).map(([k, n]) => t('{kind} {n} 件をセキュアノートとして読み込みました', { kind: t(k), n }));
   if (run.badPasskeys) warnings.push(t('パスキー {n} 件は Akari が対応していない形式（P-256 以外など）のため読み込めませんでした', { n: run.badPasskeys }));
-  if (run.attachments) warnings.push(t('添付ファイル {n} 件は読み込まれません', { n: run.attachments }));
   if (run.badTotp) warnings.push(t('読み取れない TOTP 設定 {n} 件はカスタムフィールドに残しました', { n: run.badTotp }));
-  return { items: run.items, skipped: run.skipped, warnings };
+  return files.finish({ items: run.items, skipped: run.skipped, warnings });
 }

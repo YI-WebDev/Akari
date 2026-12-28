@@ -377,13 +377,15 @@ test('Bitwarden passkeys: ES256 only; private key imports into WebCrypto as P-25
   assert.equal(sig.byteLength, 64);
 });
 
-test('Bitwarden ZIP: data.json is read, attachments are reported', async () => {
+test('Bitwarden ZIP: data.json is read, owned files are imported and unmatched files are reported', async () => {
   const zip = makeZip({
     'data.json': fx('bitwarden/export.json'),
     'attachments/a0000000-0000-4000-8000-000000000001/recovery.txt': 'codes',
+    'attachments/unknown-item/orphan.txt': 'unmatched',
   });
   const out = await bitwarden.parse({ name: 'bitwarden_export.zip', bytes: zip }, {});
   checkBitwarden(out);
+  assert.deepEqual(find(out, '社内ポータル').importFiles, [{ name: 'recovery.txt', mime: 'application/octet-stream', data: btoa('codes') }]);
   assert.ok(out.warnings.includes('添付ファイル 1 件は読み込まれません'));
 });
 

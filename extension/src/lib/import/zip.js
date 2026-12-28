@@ -23,8 +23,10 @@ export const MAX_TOTAL_BYTES = 256 * 2 ** 20;
 
 const tooBig = () => new ImportError('UNSUPPORTED', t('ファイルが大きすぎます（展開後 64 MB まで）'));
 
-async function inflateRaw(bytes, limit) {
-  const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+// Read only as much output as the caller can accept, including gzip binaries in KeePass XML.
+/** @param {'deflate-raw' | 'gzip'} [format] @param {{remaining: number} | null} [budget] */
+export async function inflate(bytes, limit, format = 'deflate-raw', budget = null) {
+  const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format)).getReader();
   const chunks = [];
   let n = 0;
   for (;;) {
@@ -36,8 +38,9 @@ async function inflateRaw(bytes, limit) {
     }
     if (r.done) break;
     n += r.value.length;
-    if (n > limit) {
-      await reader.cancel().catch(() => {});
+    if (budget) budget.remaining -= r.value.length;
+    if (n > limit || budget?.remaining < 0) {
+      await reader.cancel().catch(() => { /* the size error below takes precedence */ });
       throw new ImportError('INVALID_FORMAT', t('ZIP の展開に失敗しました（サイズが一致しません）'));
     }
     chunks.push(r.value);
@@ -48,6 +51,18 @@ async function inflateRaw(bytes, limit) {
   return out;
 }
 
+const crcTable = Uint32Array.from({ length: 256 }, (_, n) => {
+  for (let bit = 0; bit < 8; bit++) n = (n >>> 1) ^ ((n & 1) ? 0xedb88320 : 0);
+  return n;
+});
+
+function checkedBytes(data, expected) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < data.length; i++) crc = (crc >>> 8) ^ crcTable[(crc ^ data[i]) & 255];
+  if ((~crc >>> 0) !== expected) throw new ImportError('INVALID_FORMAT', t('ZIP のエントリが壊れています'));
+  return data;
+}
+
 function findEndOfCentralDirectory(bytes) {
   const lastPossible = bytes.length - END_OF_CENTRAL_DIRECTORY_MIN_SIZE;
   for (let i = lastPossible; i >= Math.max(0, lastPossible - MAX_ARCHIVE_COMMENT_LENGTH); i--) {
@@ -56,11 +71,24 @@ function findEndOfCentralDirectory(bytes) {
   return -1;
 }
 
+function entryStart(bytes, offset, name, method, directory, size) {
+  const corrupt = () => new ImportError('INVALID_FORMAT', t('ZIP のエントリが壊れています'));
+  if (u32(bytes, offset) !== LOCAL_FILE_HEADER_SIGNATURE || u16(bytes, offset + 6) & ENCRYPTED_FLAG
+    || u16(bytes, offset + 8) !== method) throw corrupt();
+  const start = offset + LOCAL_FILE_HEADER_FIXED_SIZE;
+  const length = u16(bytes, offset + 26);
+  const data = start + length + u16(bytes, offset + 28);
+  // Streaming writers can put sizes in a data descriptor, but the name and method must always agree.
+  if (data + size > directory || name.length !== length || !name.every((b, i) => b === bytes[start + i])) throw corrupt();
+  return data;
+}
+
 export function readZip(bytes) {
   const eocd = findEndOfCentralDirectory(bytes);
   if (eocd < 0) throw new ImportError('INVALID_FORMAT', t('ZIP ファイルとして読めませんでした'));
   const count = u16(bytes, eocd + 10);
-  let p = u32(bytes, eocd + 16);
+  const directory = u32(bytes, eocd + 16);
+  let p = directory;
   if (p === ZIP64_OFFSET_MARKER || count === ZIP64_COUNT_MARKER) throw new ImportError('UNSUPPORTED', t('ZIP64 形式には対応していません'));
   if (count > MAX_ENTRIES) throw new ImportError('UNSUPPORTED', t('ZIP のファイル数が多すぎます（{max} 個まで）', { max: MAX_ENTRIES }));
 
@@ -71,30 +99,30 @@ export function readZip(bytes) {
     if (u32(bytes, p) !== CENTRAL_DIRECTORY_ENTRY_SIGNATURE) throw new ImportError('INVALID_FORMAT', t('ZIP の目次が壊れています'));
     const flags = u16(bytes, p + 8);
     const method = u16(bytes, p + 10);
+    const crc = u32(bytes, p + 16);
     const csize = u32(bytes, p + 20);
     const usize = u32(bytes, p + 24);
     const nlen = u16(bytes, p + 28), xlen = u16(bytes, p + 30), clen = u16(bytes, p + 32);
     const local = u32(bytes, p + 42);
-    const name = decoder.decode(bytes.subarray(p + CENTRAL_DIRECTORY_ENTRY_FIXED_SIZE, p + CENTRAL_DIRECTORY_ENTRY_FIXED_SIZE + nlen));
+    const path = bytes.subarray(p + CENTRAL_DIRECTORY_ENTRY_FIXED_SIZE, p + CENTRAL_DIRECTORY_ENTRY_FIXED_SIZE + nlen);
+    const name = decoder.decode(path);
     p += CENTRAL_DIRECTORY_ENTRY_FIXED_SIZE + nlen + xlen + clen;
     if (name.endsWith('/')) continue;
 
     const read = async () => {
       if (flags & ENCRYPTED_FLAG) throw new ImportError('UNSUPPORTED', t('パスワード付き ZIP には対応していません。暗号化せずに書き出してください'));
-      if (u32(bytes, local) !== LOCAL_FILE_HEADER_SIGNATURE) throw new ImportError('INVALID_FORMAT', t('ZIP のエントリが壊れています'));
-      const start = local + LOCAL_FILE_HEADER_FIXED_SIZE + u16(bytes, local + 26) + u16(bytes, local + 28);
-      if (start + csize > bytes.length) throw new ImportError('INVALID_FORMAT', t('ZIP のエントリが壊れています'));
+      const start = entryStart(bytes, local, path, method, directory, csize);
       if (usize > MAX_ENTRY_BYTES || usize > remainingBytes) throw tooBig();
       remainingBytes -= usize;
       const data = bytes.subarray(start, start + csize);
       if (method === METHOD_STORED) {
         if (csize !== usize) throw new ImportError('INVALID_FORMAT', t('ZIP のエントリが壊れています'));
-        return data.slice();
+        return checkedBytes(new Uint8Array(data), crc);
       }
       if (method === METHOD_DEFLATE) {
-        const out = await inflateRaw(data, usize);
+        const out = await inflate(data, usize);
         if (out.length !== usize) throw new ImportError('INVALID_FORMAT', t('ZIP の展開に失敗しました'));
-        return out;
+        return checkedBytes(out, crc);
       }
       throw new ImportError('UNSUPPORTED', t('ZIP の圧縮方式 {method} には対応していません', { method }));
     };
@@ -111,4 +139,15 @@ export function findEntry(entries, ...names) {
     if (hit) return hit;
   }
   return null;
+}
+
+// An attachment can itself be called data.json, data.pgp or export.data.
+// The archive must identify a single manifest, regardless of entry order.
+export function findManifest(entries, ...names) {
+  const candidates = entries.filter((e) => /(^|\/)(data\.json|data\.pgp|export\.data)$/i.test(e.name)
+    && !/(^|\/)(files|attachments)\//i.test(e.name));
+  if (candidates.length > 1) {
+    throw new ImportError('INVALID_FORMAT', t('ZIP に複数の書き出しデータがあります。元のアプリから書き出した ZIP を 1 つずつ選んでください。'));
+  }
+  return findEntry(candidates, ...names);
 }

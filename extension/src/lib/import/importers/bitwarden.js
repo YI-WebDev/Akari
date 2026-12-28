@@ -1,6 +1,7 @@
 import { ImportError, parseOtp, toMs, bytesToText, parseJson, isZip } from '../model.js';
 import { t } from '../../../shared/i18n.js';
-import { readZip, findEntry } from '../zip.js';
+import { readZip, findManifest } from '../zip.js';
+import { archiveFiles } from '../attachments.js';
 import { utf8, fromUtf8, fromB64, toB64url, fromB64url, concat } from '../../../shared/bytes.js';
 import { TYPE_IDS, typeOf, fieldLabel, personName } from '../../../shared/item-types.js';
 import { L, typed } from './_fields.js';
@@ -202,15 +203,54 @@ function markedNote(c, type, custom) {
   return b.item({ note: c.notes, extra: fillByName(b, custom) });
 }
 
+// Bitwarden uses a sanitized item name for a directory. The numbering of
+// duplicate names depends on which items have files, not the order in JSON.
+function attachmentOwners(items) {
+  const owners = new Map();
+  const counts = new Map();
+  function claim(folder, item) {
+    if (!folder || typeof folder !== 'string') return;
+    owners.set(folder, owners.has(folder) && owners.get(folder) !== item ? null : item);
+  }
+  for (const item of items) {
+    if (!item) continue;
+    const owner = item.deletedDate ? null : item;
+    claim(item.id, owner);
+    if (typeof item.name !== 'string') continue;
+    const folder = item.name.replace(/[/\\><:"|?*]/g, '_').replace(/__+/g, '_');
+    const count = counts.get(folder) || 0;
+    counts.set(folder, count + 1);
+    claim(folder, owner);
+    if (count) claim(folder + '_' + count, null);
+  }
+  return owners;
+}
+
+function bitwardenFiles(items, archive) {
+  const byItem = new Map();
+  if (!archive.size) return byItem;
+  const owners = attachmentOwners(items);
+  for (const path of archive.paths()) {
+    const parts = path.split('/');
+    if (parts.length !== 2) continue;
+    const [folder, name] = parts;
+    const item = owners.get(folder);
+    if (!item) continue;
+    if (!byItem.has(item)) byItem.set(item, []);
+    byItem.get(item).push(archive.claim(path, name));
+  }
+  return byItem;
+}
+
 export async function parse(file, ctx = {}) {
   const warnings = [];
+  let archive = archiveFiles();
   let json;
   if (isZip(file.bytes)) {
     const entries = readZip(file.bytes);
-    const data = findEntry(entries, 'data.json');
+    const data = findManifest(entries, 'data.json');
     if (!data) throw new ImportError('INVALID_FORMAT', t('Bitwarden の ZIP に data.json が見つかりませんでした'));
-    const others = entries.filter((e) => e !== data).length;
-    if (others) warnings.push(t('添付ファイル {n} 件は読み込まれません', { n: others }));
+    archive = archiveFiles(entries, data, 'attachments');
     json = parseJson(bytesToText(await data.bytes()), 'Bitwarden');
   } else {
     json = parseJson(bytesToText(file.bytes), 'Bitwarden');
@@ -221,11 +261,13 @@ export async function parse(file, ctx = {}) {
   }
 
   const items = [];
+  const files = bitwardenFiles(json.items, archive);
   let skipped = 0, unknown = 0, badTotp = 0, badPasskeys = 0;
   for (const c of json.items) {
     if (!c || typeof c !== 'object' || c.deletedDate) { skipped++; continue; }
     const base = {
       title: c.name,
+      archiveRefs: files.get(c),
       fav: c.favorite === true,
       createdAt: toMs(c.creationDate),
       updatedAt: toMs(c.revisionDate),
@@ -269,5 +311,5 @@ export async function parse(file, ctx = {}) {
   if (unknown) warnings.push(t('種類の分からないアイテム {n} 件をセキュアノートとして読み込みました', { n: unknown }));
   if (badTotp) warnings.push(t('読み取れない TOTP 設定 {n} 件はカスタムフィールドに残しました', { n: badTotp }));
   if (badPasskeys) warnings.push(t('パスキー {n} 件は Akari が対応していない形式（P-256 以外など）のため読み込めませんでした', { n: badPasskeys }));
-  return { items, skipped, warnings };
+  return archive.finish({ items, skipped, warnings });
 }

@@ -1,6 +1,6 @@
 import { csvToObjects } from './csv.js';
 import { ImportError, bytesToText, isZip } from './model.js';
-import { findEntry, readZip } from './zip.js';
+import { findEntry, findManifest, readZip } from './zip.js';
 import { accepts as appleCsv } from './importers/apple.js';
 import { accepts as chromiumCsv } from './importers/chromium.js';
 import { accepts as firefoxCsv } from './importers/firefox.js';
@@ -48,11 +48,10 @@ const PROBE_MAX_BYTES = 16 * 2 ** 20;
 async function zipSource(bytes) {
   let entries;
   try { entries = readZip(bytes); } catch (e) { return unknownFormatUnlessUnsupported(e); }
-  if (findEntry(entries, 'export.data')) return '1password';
-  const protonEntry = entries.find((e) => /(^|\/)proton pass\/data\.json$/i.test(e.name));
-  const dataEntry = protonEntry || findEntry(entries, 'data.json');
+  if (findManifest(entries, 'export.data')) return '1password';
+  const dataEntry = findManifest(entries, 'Proton Pass/data.json', 'Proton Pass/data.pgp', 'data.json', 'data.pgp');
   if (dataEntry) {
-    if (protonEntry) return 'protonpass';
+    if (/(^|\/)proton pass\/data\.json$|(^|\/)data\.pgp$/i.test(dataEntry.name)) return 'protonpass';
     try { return jsonSource(JSON.parse(await dataEntry.text())); } catch (e) { return unknownFormatUnlessUnsupported(e); }
   }
   if (findEntry(entries, 'credentials.csv')) return 'dashlane';

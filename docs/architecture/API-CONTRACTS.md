@@ -20,6 +20,12 @@ Akari には二つの「外から使われる面」があります。
   自動ロックを設定できなかった場合に返し、解除・初回作成では再試行後の状態を確かめる。
   `ERR.PASSWORD_CHANGED` は記録の変更が完了し、その後の処理が失敗したことを示す。画面は現在のパスワード設定とロック状態を再取得する。
 - `vault/import` の応答の `skippedItems` は、読めずに取り込まなかった項目の数（S-6）。
+- `vault/importItems` の `items[]` は、他製品からの添付を任意の `importFiles: [{ name, mime, data }]` で受け取る。
+  `data` は内容の base64。保存済みの `attachments`、ID、鍵を入力から引き継がない。通常の添付と同じ検証・暗号化を行い、
+  アイテムと添付のメタデータを 1 回の `mutateData` で確定する。保存が失敗したときは今回作った添付本体を取り消す。
+  添付を渡した場合のみ応答に `attachments`（追加数）、`duplicateAttachments`（登録済みの数）、
+  `skippedAttachments`（無効・容量超過・対応先不明などの数）を追加する。画面は解析時の除外件数を合算する。
+  重複する既存アイテムへの添付は、候補が 1 件で取り込み先、タイトル、URL が一致する場合に限る。
 - **テスト**: `tests/unit/audit-regressions.test.js`（ルーター、`api.send`、CONFLICT、skippedItems、newer）、
   `tests/unit/vault-service.test.js`、`tests/e2e/*`。
 
