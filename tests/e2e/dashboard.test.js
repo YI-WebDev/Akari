@@ -259,6 +259,41 @@ test('holding Enter through navigation cannot discard an unfinished edit', async
   assert.equal(await page.evaluate(() => window.copyAttempts), 0);
 });
 
+test('holding Enter on Add 2FA leaves the editor open until a fresh press saves', async (t) => {
+  const { page, send } = await popup(t, { items: [sample[0]] });
+  const getItem = async () => (await send('vault/getAll')).data.items[0];
+  const before = await getItem();
+  await page.evaluate(() => {
+    window.saveAttempts = 0;
+    const sendMessage = chrome.runtime.sendMessage.bind(chrome.runtime);
+    chrome.runtime.sendMessage = (msg) => {
+      if (msg.type === 'vault/saveItem') window.saveAttempts++;
+      return sendMessage(msg);
+    };
+  });
+  await overview(page);
+  await page.click('#sd-no2fa');
+  await page.focus('#hsPane .add-2fa');
+  await page.keyboard.down('Enter');
+  await page.waitForSelector('#edTitle:focus');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  assert.equal(await page.evaluate(() => window.saveAttempts), 0);
+  assert.ok(await page.isVisible('#edTitle:focus'));
+  assert.equal((await getItem()).updatedAt, before.updatedAt);
+
+  await page.focus('#edNote');
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  assert.equal(await page.inputValue('#edNote'), '\n\n');
+  await page.fill('#edTitle', 'Edited after release');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#editor[hidden]', { state: 'attached' });
+  assert.equal(await page.evaluate(() => window.saveAttempts), 1);
+  assert.equal((await getItem()).title, 'Edited after release');
+});
+
 test('holding Enter on strengthen does not also submit the generated password', async (t) => {
   const { page } = await popup(t);
   await page.evaluate(() => {

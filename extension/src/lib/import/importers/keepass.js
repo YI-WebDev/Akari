@@ -215,6 +215,22 @@ function findTotp(strings, label) {
 const OTP_SETTING_KEYS = ['otp', 'TimeOtp-Secret-Base32', 'TimeOtp-Secret', 'TimeOtp-Secret-Hex', 'TimeOtp-Secret-Base64', 'TOTP Seed'];
 const STANDARD = new Set(['Title', 'UserName', 'Password', 'URL', 'Notes']);
 
+const protectedValue = (node) => /^true$/i.test(node.attrs.Protected);
+
+// Read only labels in the recycle bin, never the binary values or their pool entries.
+function skipRecycleBin(group, attachments) {
+  const entries = kids(group, 'Entry');
+  for (const entry of entries) {
+    const binaries = kids(entry, 'Binary');
+    if (!binaries.length) continue;
+    const field = kids(entry, 'String').find((s) => textOf(s, 'Key').trim() === 'Title');
+    const value = kid(field, 'Value');
+    const title = value && !protectedValue(value) ? value.text : '';
+    for (const binary of binaries) attachments.skip(textOf(binary, 'Key'), title, 'trashed');
+  }
+  return entries.length + kids(group, 'Group').reduce((n, child) => n + skipRecycleBin(child, attachments), 0);
+}
+
 function binaryReader(meta) {
   const pool = new Map();
   const budget = { remaining: MAX_TOTAL_BYTES };
@@ -222,13 +238,14 @@ function binaryReader(meta) {
     const id = binary.attrs.ID;
     if (id) pool.set(id, pool.has(id) ? null : binary);
   }
-  const protectedValue = (node) => /^true$/i.test(node.attrs.Protected);
   return (binary) => {
+    const name = textOf(binary, 'Key');
     const value = kid(binary, 'Value');
-    if (!value || protectedValue(value)) return null;
+    if (!value) return { name, reason: 'missing' };
     const source = value.attrs.Ref === undefined ? value : pool.get(value.attrs.Ref);
-    if (!source || protectedValue(source)) return null;
-    const file = encodedFile(textOf(binary, 'Key'), source.text, { gzip: /^true$/i.test(source.attrs.Compressed), budget });
+    if (protectedValue(value) || (source && protectedValue(source))) return { name, reason: 'protected' };
+    if (!source) return { name, reason: source === null ? 'conflict' : 'missing' };
+    const file = encodedFile(name, source.text, { gzip: /^true$/i.test(source.attrs.Compressed), budget });
     return source === value ? file : { ...file, shared: source };
   };
 }
@@ -254,7 +271,6 @@ export async function parse(file) {
   const attachments = new ImportAttachments();
   const readBinary = binaryReader(meta);
   let skipped = 0, badTotp = 0;
-  const countEntries = (g) => kids(g, 'Entry').length + kids(g, 'Group').reduce((s, c) => s + countEntries(c), 0);
 
   const toItem = async (entry) => {
     const strings = new Map();
@@ -287,7 +303,7 @@ export async function parse(file) {
     const times = kid(entry, 'Times');
     const item = {
       type: 'note',
-      ...await attachments.forItem(kids(entry, 'Binary').map(readBinary)),
+      ...await attachments.forItem(kids(entry, 'Binary').map(readBinary), title),
       title,
       note: strings.get('Notes') || '',
       extra,
@@ -299,7 +315,7 @@ export async function parse(file) {
   };
 
   const walk = async (group) => {
-    if (isRecycleBin(group)) { skipped += countEntries(group); return; }
+    if (isRecycleBin(group)) { skipped += skipRecycleBin(group, attachments); return; }
     for (const e of kids(group, 'Entry')) items.push(await toItem(e));
     for (const g of kids(group, 'Group')) await walk(g);
   };

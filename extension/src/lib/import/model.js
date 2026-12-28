@@ -10,6 +10,12 @@ export class ImportError extends Error {
   }
 }
 
+export class FileSizeLimitError extends ImportError {
+  constructor() {
+    super('UNSUPPORTED', t('ファイルの容量が上限を超えています'));
+  }
+}
+
 export const EPOCH_SECONDS_BELOW = 1e11;
 const PGP_ARMOR_HEADER = '-----BEGIN PGP MESSAGE-----';
 const PGP_PUBLIC_KEY_ENCRYPTED_SESSION_KEY = 1;

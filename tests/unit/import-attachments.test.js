@@ -38,6 +38,38 @@ test('Proton ZIP associates exact file names with their owner, including an othe
   assert.deepEqual(out.items[1].importFiles, [file('manual.txt', btoa('manual'))]);
   assert.equal(out.skippedAttachments, 2);
   assert.ok(out.warnings.some((w) => w.includes('添付ファイル 2 件')));
+  assert.deepEqual(out.skippedFiles, [
+    { name: 'old', title: 'Trashed', reason: 'trashed' },
+    { name: 'unrelated.txt', title: '', reason: 'unmatched' },
+  ]);
+  assert.ok(out.items.every((item) => !('skippedFiles' in item) && !('archiveRefs' in item)));
+});
+
+test('only a standalone Proton manifest with missing attachments suggests the original ZIP', async () => {
+  const items = [login(['absent.pdf'])];
+  const standalone = await parse('protonpass', utf8(proton(items)), 'data.json');
+  assert.equal(standalone.needsOriginalZip, true);
+  assert.deepEqual(standalone.skippedFiles, [{ name: 'absent.pdf', title: 'Demo', reason: 'noArchive' }]);
+  const noFiles = await parse('protonpass', utf8(proton([login([])])), 'data.json');
+  assert.equal(noFiles.needsOriginalZip, undefined);
+  assert.equal(noFiles.skippedFiles, undefined);
+  const zipped = await parse('protonpass', archive(items, {}), 'renamed.pgp');
+  assert.equal(zipped.needsOriginalZip, undefined);
+  assert.deepEqual(zipped.skippedFiles, [{ name: 'absent.pdf', title: 'Demo', reason: 'missing' }]);
+});
+
+test('only valid references in a standalone Proton file warrant a ZIP hint, even with no surviving items', async () => {
+  const password = 'dummy-proton-only';
+  const input = utf8(proton([note('Only a file', ['only.bin'])]));
+  const bytes = new Uint8Array(Buffer.from(await encryptPgp(input, password)));
+  await assert.rejects(parse('pgp', bytes, 'data.pgp', password), { code: 'EMPTY', message: /元の ZIP を展開せずに/ });
+  const bad = await parse('protonpass', utf8(proton([login(['../wrong'])])), 'data.json');
+  assert.equal(bad.needsOriginalZip, undefined);
+  assert.equal(bad.skippedFiles[0].reason, 'invalidName');
+  const mixed = await parse('protonpass', utf8(proton([login(['../wrong', 'ok'])])), 'data.json');
+  assert.equal(mixed.needsOriginalZip, true);
+  await assert.rejects(parse('protonpass', archive([note('Only a file', ['only.bin'])], {})),
+    (e) => e.code === 'EMPTY' && !e.message.includes('元の ZIP'));
 });
 
 test('Proton PGP ZIP is detected even with a file called data.json, requests a password, and keeps attachments', async () => {
@@ -132,12 +164,14 @@ test('multiple owners in a Proton or 1PUX archive never get an ambiguous file, i
       'Proton Pass/files/Alpha': 'a', 'Proton Pass/files/Beta': 'b' });
     const out = await parse('protonpass', raw);
     assert.equal(out.skippedAttachments, 2);
+    assert.deepEqual(out.skippedFiles, order.map((title) => ({ name: 'shared', title, reason: 'conflict' })));
     assert.deepEqual(out.items.map((it) => it.importFiles.map((f) => f.name)), order.map((name) => [name]));
     const doc = { documentId: 'same', fileName: 'shared' };
     const items = order.map((title) => ({ categoryUuid: '006', overview: { title }, details: { documentAttributes: doc } }));
     const zip = makeZip({ 'export.data': JSON.stringify({ accounts: [{ vaults: [{ items }] }] }), 'files/same__shared': payload });
     const parsed = await parse('1password', zip, 'example.1pux');
     assert.equal(parsed.skippedAttachments, 2);
+    assert.deepEqual(parsed.skippedFiles, order.map((title) => ({ name: 'shared', title, reason: 'conflict' })));
     assert.ok(parsed.items.every((it) => !it.importFiles));
   }
 });
@@ -176,6 +210,9 @@ test('unavailable, ambiguous, empty, damaged or out-of-folder files are never su
   const out = await parse('protonpass', zip);
   assert.deepEqual(out.items[0].importFiles, [file('keep')]);
   assert.equal(out.skippedAttachments, 5);
+  assert.deepEqual(out.skippedFiles.map((f) => [f.name, f.reason]), [
+    ['missing', 'missing'], ['empty', 'empty'], ['private', 'invalidName'], ['dupA', 'duplicate'], ['bad', 'unreadable'],
+  ]);
   const bare = await parse('protonpass', utf8(proton([login(['not-exported'])])), 'data.json');
   assert.equal(bare.skippedAttachments, 1);
   assert.equal(bare.items[0].importFiles, undefined);
@@ -188,6 +225,10 @@ test('file count and uncompressed size are bounded per item and a later valid fi
   const out = await parse('protonpass', archive([login(['large', ...names])], files));
   assert.deepEqual(out.items[0].importFiles.map((f) => f.name), names.slice(0, 10));
   assert.equal(out.skippedAttachments, 2);
+  assert.deepEqual(out.skippedFiles, [
+    { name: 'large', title: 'Demo', reason: 'fileLimit' },
+    { name: 'doc10', title: 'Demo', reason: 'itemLimit' },
+  ]);
 });
 
 test('a central directory entry cannot point at a different local file, even with matching size and CRC', async () => {
@@ -216,6 +257,7 @@ test('an attachment-only note survives parsing, and repeated imports respect tot
   const zip = archive([note('Full', names), note('Other', ['last', 'extra'], 'sample')], files);
   const parsed = await parse('protonpass', zip);
   assert.equal(parsed.skippedAttachments, 1);
+  assert.deepEqual(parsed.skippedFiles.map((f) => [f.name, f.reason]), [['extra', 'totalLimit']]);
   assert.equal(parsed.items[0].importFiles.length, full);
   assert.equal((await save(call, [parsed.items[0]])).attachments, full);
   const first = (await call(MSG.VAULT_GET_ALL)).items[0];
@@ -256,6 +298,7 @@ test('1PUX ignores declared avatars only, leaving document attachments and unkno
   assert.deepEqual(parsed.warnings, ['ドキュメント 1 件をセキュアノートとして読み込みました']);
   const extra = await parse('1password', makeZip({ ...files, 'files/unknown.png': 'unidentified' }));
   assert.equal(extra.skippedAttachments, 1);
+  assert.deepEqual(extra.skippedFiles, [{ name: 'unknown.png', title: '', reason: 'unmatched' }]);
 });
 
 test('Bitwarden matches only unambiguous attachment directories, with exporter name escaping or an exact ID', async () => {
@@ -266,6 +309,50 @@ test('Bitwarden matches only unambiguous attachment directories, with exporter n
   const out = await parse('bitwarden', zip);
   assert.deepEqual(out.items.map((it) => it.importFiles?.[0].data), [data, undefined, undefined, btoa('by id'), undefined]);
   assert.equal(out.skippedAttachments, 4);
+  assert.deepEqual(out.skippedFiles.map((f) => f.name), ['secret', 'secret', 'extra', 'wrong']);
+  assert.ok(out.skippedFiles.every((f) => f.reason === 'unmatched' && !f.title));
+});
+
+test('deleted items are identified only when the excluded archive file has a single owner', async () => {
+  const visible = { name: 'Visible', type: 2, notes: 'dummy' };
+  const deleted = { name: 'Old', type: 2, id: 'old', deletedDate: '2026-01-01' };
+  const zip = makeZip({ 'data.json': JSON.stringify({ items: [visible, deleted] }), 'attachments/old/archive.txt': payload });
+  const bw = await parse('bitwarden', zip);
+  assert.deepEqual(bw.skippedFiles, [{ name: 'archive.txt', title: 'Old', reason: 'trashed' }]);
+  const doc = { documentId: 'doc', fileName: 'old.txt' };
+  const items = [{ categoryUuid: '003', overview: { title: 'New' }, details: { notesPlain: 'demo' } },
+    { state: 'deleted', overview: { title: 'Former' }, details: { documentAttributes: doc } }];
+  const pux = makeZip({ 'export.data': JSON.stringify({ accounts: [{ vaults: [{ items }] }] }), 'files/doc__old.txt': payload });
+  assert.deepEqual((await parse('1password', pux)).skippedFiles, [{ name: 'old.txt', title: 'Former', reason: 'trashed' }]);
+  const old = (name) => ({ ...note(name, ['shared']), state: 2 });
+  const protonZip = archive([login([]), old('A'), old('B')], { 'Proton Pass/files/shared': payload });
+  assert.deepEqual((await parse('protonpass', protonZip)).skippedFiles, [{ name: 'shared', title: '', reason: 'conflict' }]);
+});
+
+test('Enpass and KeePass list trashed attachments without decoding them or reading protected titles', async (t) => {
+  const decode = t.mock.method(globalThis, 'atob', () => { throw new Error('trashed data must not be decoded'); });
+  const items = [{ category: 'note', title: 'Keep', note: 'Dummy' },
+    { trashed: 1, title: 'Old', attachments: [{ name: 'old.pdf', data }] }];
+  const enpass = await parse('enpass', utf8(JSON.stringify({ items })), 'demo.json');
+  const xml = '<KeePassFile><Meta><RecycleBinUUID>bin</RecycleBinUUID></Meta><Root><Group>' +
+    '<Entry><String><Key>Notes</Key><Value>Dummy</Value></String></Entry>' +
+    '<Group><UUID>bin</UUID><Name>Archive</Name><Group><Entry><String><Key>Title</Key><Value>Old</Value></String>' +
+    '<Binary><Key>old.pdf</Key><Value>' + data + '</Value></Binary></Entry>' +
+    '<Entry><String><Key>Title</Key><Value Protected="True">hidden</Value></String>' +
+    '<Binary><Key>other.png</Key><Value Ref="0"/></Binary></Entry></Group></Group></Group></Root></KeePassFile>';
+  const keepass = await parse('keepass', utf8(xml), 'demo.xml');
+  const old = { name: 'old.pdf', title: 'Old', reason: 'trashed' };
+  assert.equal(enpass.skipped, 1);
+  assert.equal(enpass.skippedAttachments, 1);
+  assert.deepEqual(enpass.skippedFiles, [old]);
+  assert.equal(keepass.skipped, 2);
+  assert.equal(keepass.skippedAttachments, 2);
+  assert.deepEqual(keepass.skippedFiles, [old, { name: 'other.png', title: '', reason: 'trashed' }]);
+  assert.equal(decode.mock.callCount(), 0);
+  for (const out of [enpass, keepass]) {
+    assert.equal(out.items.length, 1);
+    assert.equal(out.items[0].importFiles, undefined);
+  }
 });
 
 test('Enpass takes inline bytes and MIME only, and reports malformed data and size mismatches', async () => {
@@ -276,6 +363,19 @@ test('Enpass takes inline bytes and MIME only, and reports malformed data and si
   const out = await parse('enpass', utf8(JSON.stringify({ items })), 'export.json');
   assert.deepEqual(out.items[0].importFiles, [{ name: 'doc.txt', mime: 'text/plain', data }]);
   assert.equal(out.skippedAttachments, 2);
+  assert.deepEqual(out.skippedFiles, [
+    { name: 'bad', title: 'Enpass', reason: 'unreadable' },
+    { name: 'short', title: 'Enpass', reason: 'sizeMismatch' },
+  ]);
+});
+
+test('an oversized inline attachment reports its limit without retaining its contents or the full path', async () => {
+  const oversized = Buffer.alloc(ATTACHMENT_LIMITS.fileBytes + 8, 1).toString('base64');
+  const attachments = [{ name: 'private/folder/too-large.pdf', data: oversized }, { name: 'good', data }];
+  const items = [{ title: 'Demo', category: 'note', attachments }];
+  const out = await parse('enpass', utf8(JSON.stringify({ items })), 'export.json');
+  assert.deepEqual(out.skippedFiles, [{ name: 'too-large.pdf', title: 'Demo', reason: 'fileLimit' }]);
+  assert.deepEqual(out.items[0].importFiles, [file('good')]);
 });
 
 test('KeePass XML reads inline and shared gzip binaries, and skips missing, protected and oversized bytes', async () => {
@@ -290,6 +390,11 @@ test('KeePass XML reads inline and shared gzip binaries, and skips missing, prot
   const out = await parse('keepass', utf8(xml), 'export.xml');
   assert.deepEqual(out.items.map((i) => i.importFiles), [[file('one'), file('two')], [file('third')]]);
   assert.equal(out.skippedAttachments, 3);
+  assert.deepEqual(out.skippedFiles, [
+    { name: 'missing', title: 'Demo', reason: 'missing' },
+    { name: 'big', title: 'Demo', reason: 'fileLimit' },
+    { name: 'protected', title: 'Demo', reason: 'protected' },
+  ]);
 });
 
 test('KeePass decodes each shared binary once, including failures, and checks every referring name', async (t) => {

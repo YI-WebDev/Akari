@@ -44,6 +44,104 @@ async function review(page) {
   assert.match(await page.textContent('#importPage'), /5 MiB.*10 個.*32 MiB/);
 }
 
+test('the ZIP picker detects a source without an app selection and rejects a renamed non-ZIP', async (t) => {
+  const { page, send } = await popup(t);
+  const choose = page.getByRole('button', { name: 'ZIPを選ぶ', exact: true });
+  assert.equal(await choose.count(), 1);
+  const choosing = page.waitForEvent('filechooser');
+  await page.keyboard.press('Shift+Tab');
+  assert.ok(await choose.evaluate((button) => button === document.activeElement));
+  await page.keyboard.press('Enter');
+  const chooser = await choosing;
+  assert.equal(chooser.isMultiple(), false);
+  assert.equal(await chooser.element().getAttribute('accept'), '.zip');
+  const items = [{ data: { type: 'note', metadata: { note: 'Not a ZIP' } } }];
+  const buffer = Buffer.from(JSON.stringify({ vaults: { personal: { items } } }));
+  await chooser.setFiles({ name: 'renamed.zip', mimeType: 'application/zip', buffer });
+  await page.waitForSelector('#importPage .field-err:not(:empty)');
+  assert.match(await page.textContent('#importPage .field-err'), /ZIP/);
+  assert.equal((await send('vault/getAll')).data.items.length, 0);
+  await page.setInputFiles('#impZip', await archive({ encrypted: true }));
+  await page.waitForSelector('#impPw:focus');
+  await page.fill('#impPw', password);
+  await page.keyboard.press('Enter');
+  await review(page);
+  assert.match(await page.textContent('#importPage .io-cmd'), /--from protonpass/);
+  assert.doesNotMatch(await page.textContent('#importPage'), /元の ZIP/);
+  assert.equal((await send('vault/getAll')).data.items.length, 0);
+});
+
+test('a later ZIP choice wins even if the first read completes last', async (t) => {
+  const { page, send } = await popup(t);
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = async function () {
+      const bytes = await read.call(this);
+      if (this.name === 'first.zip') {
+        window.firstBytes = new Uint8Array(bytes);
+        await new Promise((resolve) => { window.finishFirst = resolve; });
+      }
+      return bytes;
+    };
+  });
+  await page.setInputFiles('#impZip', { ...await archive(), name: 'first.zip' });
+  await page.waitForFunction(() => !!window.finishFirst);
+  await page.setInputFiles('#impZip', { ...await archive({ missing: true }), name: 'second.zip' });
+  await page.waitForSelector('#importPage .io-stats', { timeout: 5000 });
+  await page.evaluate(() => window.finishFirst());
+  await page.waitForFunction(() => window.firstBytes.every((byte) => byte === 0));
+  assert.match(await page.textContent('#importPage .io-cmd'), /second\.zip/);
+  assert.match(await page.textContent('#importPage .io-warns'), /添付ファイル 1 件/);
+  assert.equal((await send('vault/getAll')).data.items.length, 0);
+});
+
+test('a file-only Proton note can recover from a standalone PGP by picking its ZIP', async (t) => {
+  const { page, send } = await popup(t);
+  const items = [{ files: ['sample.bin'], data: { type: 'note', metadata: { name: 'Only a file' } } }];
+  const json = Buffer.from(JSON.stringify({ vaults: { personal: { items } } }));
+  const buffer = Buffer.from(await encryptPgp(json, password));
+  await page.click('.src[data-id="pgp"]');
+  await page.setInputFiles('#impFile', { name: 'data.pgp', mimeType: 'application/octet-stream', buffer });
+  await page.waitForSelector('#impPw:focus');
+  await page.fill('#impPw', password);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#importPage .field-err:not(:empty)');
+  assert.match(await page.textContent('#importPage .field-err'), /元の ZIP を展開せずに/);
+  assert.ok((await page.getAttribute('#impFile', 'accept')).split(',').includes('.zip'));
+  assert.equal((await send('vault/getAll')).data.items.length, 0);
+  const zip = makeZip({ 'data.pgp': buffer, 'files/sample.bin': payload });
+  await page.setInputFiles('#impFile', { name: 'original.zip', mimeType: 'application/zip', buffer: Buffer.from(zip) });
+  await page.waitForSelector('#impPw:focus');
+  await page.fill('#impPw', password);
+  await page.keyboard.press('Enter');
+  await review(page);
+  assert.equal(await page.locator('#importPage .io-skipped').count(), 0);
+});
+
+test('a standalone Proton data.pgp with attachment references explains how to select the original ZIP', async (t) => {
+  const { page, send } = await popup(t);
+  const items = [{ files: ['sample.bin'], data: { type: 'note', metadata: { name: 'Example', note: 'Dummy' } } }];
+  const json = Buffer.from(JSON.stringify({ vaults: { personal: { items } } }));
+  const buffer = Buffer.from(await encryptPgp(json, password));
+  await page.click('.src[data-id="pgp"]');
+  await page.setInputFiles('#impFile', { name: 'data.pgp', mimeType: 'application/octet-stream', buffer });
+  await page.waitForSelector('#impPw:focus');
+  await page.fill('#impPw', password);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector(submit + ':focus');
+  assert.match(await page.textContent('#importPage .io-note'), /元の ZIP を展開せずに選んでください/);
+  assert.match(await page.textContent('#importPage .io-warns'), /添付ファイル 1 件/);
+  assert.equal((await send('vault/getAll')).data.items.length, 0);
+  await page.click('#importPage .io-foot .btn-text');
+  assert.ok((await page.getAttribute('#impFile', 'accept')).split(',').includes('.zip'));
+  await page.setInputFiles('#impFile', await archive({ encrypted: true }));
+  await page.waitForSelector('#impPw:focus');
+  await page.fill('#impPw', password);
+  await page.keyboard.press('Enter');
+  await review(page);
+  assert.doesNotMatch(await page.textContent('#importPage'), /元の ZIP/);
+});
+
 test('Proton PGP ZIP supports password retry, keyboard import, duplicate detection and byte-for-byte download', async (t) => {
   const { page, send } = await popup(t);
   await page.click('.src[data-id="protonpass"]');
@@ -134,6 +232,64 @@ test('repeated references in a single note show one attachment and save the orig
   assert.equal(read.data.data, payload.toString('base64'));
 });
 
+test('the review lists only the two excluded files out of fourteen and saves the other twelve', async (t) => {
+  const { page, send } = await popup(t);
+  await page.setViewportSize({ width: 680, height: 480 });
+  const names = Array.from({ length: 12 }, (_, n) => 'included-' + n);
+  const note = (name, files) => ({ files, data: { type: 'note', metadata: { name, note: 'Dummy' } } });
+  const items = [note('First', names.slice(0, 6)), note('Second', names.slice(6)),
+    { ...note('Old account', ['removed.pdf']), state: 2 }];
+  const files = Object.fromEntries([...names, 'removed.pdf', '<b>unmatched.txt'].map((name) => ['files/' + name, payload]));
+  const zip = makeZip({ 'data.json': JSON.stringify({ vaults: { demo: { items } } }), ...files });
+  await page.setInputFiles('#impZip', { name: 'demo.zip', mimeType: 'application/zip', buffer: Buffer.from(zip) });
+  await page.waitForSelector(submit + ':focus');
+  assert.match(await page.textContent('.io-stats'), /添付ファイル12/);
+  assert.match(await page.textContent('.io-warns'), /添付ファイル 2 件/);
+  const details = page.locator('#importPage .io-skipped');
+  assert.equal(await details.count(), 1);
+  assert.doesNotMatch(await page.textContent('#importPage'), /removed\.pdf|unmatched\.txt|Old account/);
+  await details.locator('summary').focus();
+  await page.keyboard.press('Enter');
+  await details.locator('li').first().waitFor();
+  const rows = await details.locator('li').allTextContents();
+  assert.equal(rows.length, 2);
+  assert.match(rows[0], /removed\.pdf.*Old account.*ゴミ箱.*アイテム.*対象外/);
+  assert.match(rows[1], /<b>unmatched\.txt.*アイテム.*特定/);
+  assert.equal(await details.locator('b').count(), 0);
+  assert.equal((await send('vault/getAll')).data.items.length, 0);
+  await page.keyboard.press('Space');
+  await details.locator('li').first().waitFor({ state: 'detached' });
+  await page.click(submit);
+  await page.waitForSelector('#importPage .io-result');
+  assert.match(await page.textContent('.io-result'), /添付ファイル 12 件を追加/);
+  assert.match(await page.textContent('.io-result'), /添付ファイル 2 件は読み込みませんでした/);
+  assert.doesNotMatch(await page.textContent('#importPage'), /removed\.pdf|unmatched\.txt|Old account/);
+  const saved = (await send('vault/getAll')).data.items;
+  assert.deepEqual(saved.flatMap((item) => item.attachments.map((f) => f.name)).sort(), [...names].sort());
+});
+
+test('narrow English review wraps long names, reveals more skipped files and clears them on lock', async (t) => {
+  const { page, send } = await popup(t, 'en');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const names = Array.from({ length: 13 }, (_, i) => 'missing-' + i + '-'.repeat(180) + '.pdf');
+  const items = [{ files: names, data: { type: 'note', metadata: { name: 'Long'.repeat(55), note: 'Dummy' } } }];
+  await dropZip(page, makeZip({ 'data.json': JSON.stringify({ vaults: { demo: { items } } }) }));
+  await page.waitForSelector(submit + ':focus');
+  const details = page.locator('#importPage .io-skipped');
+  assert.equal(await details.count(), 1);
+  assert.ok(await page.locator('#importPage .io-warns').evaluate((el) => el.scrollHeight <= el.clientHeight + 1));
+  await details.locator('summary').click();
+  await details.locator('li').first().waitFor();
+  assert.equal(await details.locator('li').count(), 10);
+  await details.getByRole('button', { name: 'Show more' }).click();
+  assert.equal(await details.locator('li').count(), 13);
+  assert.match(await details.locator('li').last().textContent(), /missing-12.*not found/i);
+  assert.ok(await details.evaluate((el) => el.scrollWidth <= el.clientWidth && el.parentElement.scrollWidth <= el.parentElement.clientWidth));
+  assert.ok((await send('vault/lock')).ok);
+  await page.waitForSelector('#gate.on');
+  assert.equal(await page.locator('#importPage > *').count(), 0);
+});
+
 test('a conflicting ZIP dropped on source selection explains the conflict without saving anything', async (t) => {
   const { page, send } = await popup(t);
   await dropZip(page, makeZip({ 'data.json': '{}', 'data.pgp': 'dummy' }));
@@ -148,6 +304,7 @@ test('ZIP drop reports missing files, retains a failed import for retry and asks
   await dropZip(page, zip.buffer);
   await review(page);
   assert.match(await page.textContent('.io-warns'), /添付ファイル 1 件/);
+  assert.doesNotMatch(await page.textContent('#importPage'), /元の ZIP/);
   await page.evaluate(() => {
     const original = chrome.runtime.sendMessage.bind(chrome.runtime);
     chrome.runtime.sendMessage = async (msg) => {

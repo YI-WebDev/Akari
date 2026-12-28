@@ -5,6 +5,7 @@ import { h, clear, svgEl } from './dom.js';
 import { shake, rise, reducedMotion } from './fx.js';
 import { vaultColor } from './format.js';
 import { toast } from './toast.js';
+import { skippedFileDetails } from './import-skipped.js';
 import { cmdLine, logLine, setTrail, arrowNav, setRoving, setBusy, goButton, sentenceWith } from './io.js';
 import { t } from '../../shared/i18n.js';
 import { MAX_BACKUP_VERSION, MAX_BACKUP_CHARS } from '../../lib/vault/backup.js';
@@ -14,7 +15,6 @@ const MB = 1024 * 1024;
 const MAX_BYTES = 64 * MB;
 const MAX_MESSAGE_BYTES = 64 * MB;
 const BACKUP_MAX = MAX_BACKUP_CHARS;
-const LEAD = () => t('移行元のアプリでデータを書き出し、ここで読み込みます。添付ファイル入りの ZIP は解凍せずに選んでください。');
 const AKARI = Object.freeze({ id: 'akari', name: 'Akari バックアップ', exts: ['json'], own: true });
 const STEPS = () => [t('読み込み元'), t('ファイル'), t('確認'), t('完了')];
 const STEPS_BACKUP = () => [t('読み込み元'), t('ファイル'), t('完了')];
@@ -37,12 +37,13 @@ const isImportPage = () => {
 async function loadLib() {
   if (lib) return lib;
   const [index, model] = await Promise.all([import('../../lib/import/index.js'), import('../../lib/import/model.js')]);
-  lib = { SOURCES: index.SOURCES, parseImport: index.parseImport, isPgp: model.isPgp };
+  lib = { SOURCES: index.SOURCES, parseImport: index.parseImport, isPgp: model.isPgp, isZip: model.isZip };
   return lib;
 }
 
 const quote = (s) => (/[\s'"]/.test(s) ? `'${String(s).replace(/'/g, '')}'` : s);
 const isImportError = (e) => e?.name === 'ImportError' && typeof e.code === 'string';
+const sourceById = (id) => id === 'akari' ? AKARI : lib.SOURCES.find((s) => s.id === id);
 const steps = () => (st.source?.own ? STEPS_BACKUP : STEPS)();
 
 function wipeFile() {
@@ -85,7 +86,10 @@ export const importDone = () => st.step === 'done';
 export function importBack() {
   switch (st.step) {
     case 'file': renderSource(); return true;
-    case 'review': renderFile(); return true;
+    case 'review':
+      if (st.parsed.needsOriginalZip) chooseSource(sourceById(st.parsed.source));
+      else renderFile();
+      return true;
     case 'done': renderSource(); return true;
     default: return false;
   }
@@ -106,6 +110,19 @@ export async function openImport({ focus = true } = {}) {
     if (my !== run || !isImportPage()) return;
   }
   renderSource({ focus });
+}
+
+function zipPicker() {
+  const label = t('ZIPを選ぶ');
+  const input = h('input', { id: 'impZip', type: 'file', accept: '.zip', hidden: true, 'aria-label': label });
+  input.addEventListener('change', () => {
+    const file = input.files?.[0];
+    input.value = '';
+    if (file && input.isConnected) detectFile(file, { zipOnly: true });
+  });
+  return h('div', { class: 'io-zip', 'data-f': '' },
+    h('p', { class: 'io-lead' }, t('ZIP を展開せずに選ぶと、読み込み元を自動で判定します。')),
+    input, h('button', { class: 'btn-line btn-sm', type: 'button', onclick: () => input.click() }, label));
 }
 
 function renderSource({ focus = true } = {}) {
@@ -131,7 +148,7 @@ function renderSource({ focus = true } = {}) {
   st.els = { err };
   mount(0, [
     cmdLine('akari import --from'),
-    h('p', { class: 'io-lead', 'data-f': '' }, LEAD()),
+    zipPicker(),
     h('div', { class: 'src-wrap', 'data-f': '' }, grid,
       h('div', { class: 'drop-veil', 'aria-hidden': 'true' },
         h('span', null, h('span', { class: 'ps' }, '$ '), t('ドロップすると形式を判定して読み込みます'), h('span', { class: 'cursor' })))),
@@ -281,14 +298,23 @@ async function parse(password) {
     renderReview();
   } catch (e) {
     if (my !== run || !live(token)) return;
-    st.busy = false;
-    setBusy(els.pwGo, false);
-    const code = isImportError(e) ? e.code : '';
-    if (code === 'NEEDS_PASSWORD') return askPassword(e.message);
-    if (code === 'BAD_PASSWORD') return askPassword(null, { wrong: true });
-    els.log.replaceChildren(logLine('err', t('読み込めませんでした'), st.file.name));
-    fail(code && e.message ? e.message : t('このファイルを読み込めませんでした。読み込み元と形式を確認してください'), els.drop);
+    handleParseError(e);
   }
+}
+
+function handleParseError(e) {
+  const { els } = st;
+  st.busy = false;
+  setBusy(els.pwGo, false);
+  const code = isImportError(e) ? e.code : '';
+  if (code === 'NEEDS_PASSWORD') return askPassword(e.message);
+  if (code === 'BAD_PASSWORD') return askPassword(null, { wrong: true });
+  if (code === 'EMPTY' && e.zipSource) {
+    chooseSource(sourceById(e.zipSource));
+    return fail(e.message, st.els.drop);
+  }
+  els.log.replaceChildren(logLine('err', t('読み込めませんでした'), st.file.name));
+  fail(code && e.message ? e.message : t('このファイルを読み込めませんでした。読み込み元と形式を確認してください'), els.drop);
 }
 
 function askPassword(hint, { wrong = false } = {}) {
@@ -388,28 +414,33 @@ async function importBackup(pw) {
   }
 }
 
-async function dropOnSource(f) {
-  if (f.size > MAX_BYTES) return fail(t('ファイルが大きすぎます（{n} MB まで）', { n: MAX_BYTES / MB }));
+async function identifySource(bytes) {
+  if (looksLikeBackup(bytes)) return 'akari';
+  if (lib.isPgp(bytes)) return 'pgp';
+  const { detectSource } = await import('../../lib/import/detect.js');
+  return detectSource({ bytes });
+}
+
+async function detectFile(f, { zipOnly = false } = {}) {
+  // A new selection supersedes pending reads, even if the new file is invalid.
   const my = ++run;
+  st.els.err.textContent = '';
+  if (f.size > MAX_BYTES) return fail(t('ファイルが大きすぎます（{n} MB まで）', { n: MAX_BYTES / MB }));
   const token = liveToken();
-  st.busy = true;
+  const current = () => my === run && live(token);
   let bytes;
   let id = null;
   let reason = '';
   try {
     bytes = new Uint8Array(await f.arrayBuffer());
-    if (looksLikeBackup(bytes)) id = 'akari';
-    else if (lib.isPgp(bytes)) id = 'pgp';
-    else {
-      const { detectSource } = await import('../../lib/import/detect.js');
-      id = await detectSource({ bytes });
-    }
+    if (!current()) { bytes.fill(0); return; }
+    if (zipOnly && !lib.isZip(bytes)) reason = t('ZIP ファイルを読み取れません。書き出した ZIP を選んでください。');
+    else id = await identifySource(bytes);
   } catch (e) {
     if (isImportError(e)) reason = e.message;
   }
-  if (my !== run || !live(token)) { bytes?.fill(0); return; }
-  st.busy = false;
-  const s = id === 'akari' ? AKARI : lib.SOURCES.find((x) => x.id === id);
+  if (!current()) { bytes?.fill(0); return; }
+  const s = sourceById(id);
   if (!s || !bytes) {
     bytes?.fill(0);
     fail(reason || t('ファイルの形式が分かりませんでした。読み込み元を選んでください'));
@@ -485,9 +516,13 @@ function vaultPicker(itemBytes) {
 }
 
 const vaultArg = (id) => quote(S.vaults.find((v) => v.id === id)?.name || id);
-const attachmentHint = () => t('import.attachmentLimits', {
-  size: ATTACHMENT_LIMITS.fileBytes / MB, count: ATTACHMENT_LIMITS.perItem, total: ATTACHMENT_LIMITS.totalBytes / MB,
-}, '添付は 1 ファイル {size} MiB、1 アイテム {count} 個、全体で {total} MiB までです。既存のアイテムにも未登録のファイルを追加します。');
+function attachmentHint(p) {
+  if (p.needsOriginalZip) return t('添付ファイルも取り込むには、元の ZIP を展開せずに選んでください。');
+  return t('import.attachmentLimits', {
+    size: ATTACHMENT_LIMITS.fileBytes / MB, count: ATTACHMENT_LIMITS.perItem, total: ATTACHMENT_LIMITS.totalBytes / MB,
+  }, '添付は 1 ファイル {size} MiB、1 アイテム {count} 個、全体で {total} MiB までです。既存のアイテムにも未登録のファイルを追加します。');
+}
+
 const reviewCmd = () => `akari import --from ${st.parsed.source} ${quote(st.parsed.fileName)} --vault ${vaultArg(st.vault)} --dry-run`;
 
 function renderReview({ focus = true } = {}) {
@@ -525,8 +560,9 @@ function renderReview({ focus = true } = {}) {
     h('div', { class: 'io-log', 'data-f': '' },
       logLine('ok', t('{n} 件を解析', { n: items.length }), `${p.fileName} · ${(p.ms / 1000).toFixed(2)}s`)),
     stats,
-    hasFiles ? h('p', { class: 'io-note', 'data-f': '' }, attachmentHint()) : null,
+    hasFiles ? h('p', { class: 'io-note', 'data-f': '' }, attachmentHint(p)) : null,
     warnBox,
+    skippedFileDetails(p.skippedFiles),
     h('div', { class: 'io-row', 'data-f': '' }, h('span', { id: 'impVaultK', class: 'io-k' }, t('vaults.label', null, '保管庫')), picker),
     sample,
     foot(back, err, goBtn),
@@ -660,7 +696,7 @@ export function initImport({ close }) {
     e.preventDefault();
     const f = e.dataTransfer.files?.[0];
     if (!f) return;
-    if (st.step === 'source') dropOnSource(f);
+    if (st.step === 'source') detectFile(f);
     else takeFile(f);
   });
 }

@@ -214,13 +214,12 @@ function attachmentOwners(items) {
   }
   for (const item of items) {
     if (!item) continue;
-    const owner = item.deletedDate ? null : item;
-    claim(item.id, owner);
+    claim(item.id, item);
     if (typeof item.name !== 'string') continue;
     const folder = item.name.replace(/[/\\><:"|?*]/g, '_').replace(/__+/g, '_');
     const count = counts.get(folder) || 0;
     counts.set(folder, count + 1);
-    claim(folder, owner);
+    claim(folder, item);
     if (count) claim(folder + '_' + count, null);
   }
   return owners;
@@ -236,6 +235,10 @@ function bitwardenFiles(items, archive) {
     const [folder, name] = parts;
     const item = owners.get(folder);
     if (!item) continue;
+    if (item.deletedDate) {
+      archive.exclude(path, { title: item.name, name });
+      continue;
+    }
     if (!byItem.has(item)) byItem.set(item, []);
     byItem.get(item).push(archive.claim(path, name));
   }
